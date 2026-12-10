@@ -61,6 +61,7 @@ textarea{resize:vertical}button{cursor:pointer}
 <nav id="nav"></nav>
 <p class="m" id="st">Loading…</p>
 <main id="v"></main>
+<p class="m" id="ft" style="text-align:center;margin:0 0 40px">FieldLog v3 · <button class="lnk" id="upd" style="padding:0">Check for updates</button></p>
 <div id="toast"></div>
 <script>
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
@@ -383,9 +384,21 @@ document.addEventListener('click',async e=>{
   else if(i==='ob')addObs();
   else if(i==='ab')balance();
   else if(i==='ez')exportZip();
+  else if(i==='upd')checkUpd();
 });
 $('#nav').innerHTML=NAV.map(([p,l])=>`<button data-go="${p}">${l}</button>`).join('');
-render();load();if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();
+render();load();let reg=null;
+if('serviceWorker' in navigator){
+  const had=!!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js').then(r=>reg=r).catch(()=>{});
+  navigator.serviceWorker.addEventListener('controllerchange',()=>{if(had){setSt('A new version is ready – tap here to reload');$('#st').style.cursor='pointer';$('#st').onclick=()=>location.reload()}});
+}
+async function checkUpd(){
+  if(!reg)return toast('Can’t check for updates right now');
+  toast('Checking…');
+  try{await reg.update()}catch(e){return toast('Couldn’t check – are you online?')}
+  setTimeout(()=>{if(!$('#st').onclick)toast('You have the latest version')},3000);
+}if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();
 </script>
 </body>
 </html>
