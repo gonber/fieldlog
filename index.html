@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#1c7a5b"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="FieldLog"><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 
-<script src="papaparse.min.js"></script><script src="jszip.min.js"></script><script src="idb-keyval.js"></script>
+<script src="jszip.min.js"></script><script src="idb-keyval.js"></script><script src="species.js"></script>
 <style>
 :root{--bg:#fff;--card:#fff;--ink:#0d1712;--mut:#5d7468;--line:#e2e8e4;--g:#1c7a5b;--gd:#a6cbbf;--soft:#f1f4f2;--bad:#b3392a;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 @media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1512;--card:#161d19;--ink:#e9efeb;--mut:#93a89c;--line:#27312c;--g:#3fae88;--gd:#2a5a49;--soft:#1c2520;--bad:#e58b7c;color-scheme:dark}}
@@ -67,7 +67,7 @@ const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid=()=>crypto.randomUUID?crypto.randomUUID():Date.now()+Math.random().toString(36).slice(2);
 const nrm=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
-const D={sites:[],notes:[],actions:[],plants:[],logs:[],species:[]},KS=['sites','notes','actions','plants','logs'],CAP=5;
+const D={sites:[],notes:[],actions:[],plants:[],logs:[],species:[],extra:[]},KS=['sites','notes','actions','plants','logs'],CAP=5;
 const N={site:'__new',name:'',text:'',fa:false,ft:'',fty:'by',fd:'',fh:'1'},P={sp:null,site:'',q:''},O={text:''},pend={n:[],p:[],o:[]},F={sq:''};
 let db=null,base='',ready=false,svc={assets:true},page='note',cur='',pid='',editN='',pos=null,last=null,wid=null,gerr='',lastAcc=null,tt,dt0,st,armed='';
 const toast=m=>{const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(tt);tt=setTimeout(()=>t.style.display='none',4000)};
@@ -91,11 +91,12 @@ async function del(k,id){
   D[k]=D[k].filter(x=>x.id!==id);
   try{await IDB.set('fl_'+k,D[k])}catch(e){toast('Could not delete')}
 }
-async function saveSp(){try{await IDB.set('fl_sp',D.species)}catch(e){toast('Could not save species')}}
+const mergeSp=()=>{const m=new Map();for(const s of [...(window.SPECIES||[]),...D.extra]){const k=nrm(s[0]);if(!m.has(k))m.set(k,s)}return [...m.values()].sort((a,b)=>a[0].localeCompare(b[0]))};
+async function saveSp(){try{await IDB.set('fl_sp',D.extra)}catch(e){toast('Could not save species')}}
 async function load(){
   try{
     for(const k of KS)D[k]=(await IDB.get('fl_'+k))||[];
-    D.species=(await IDB.get('fl_sp'))||[];ready=true;setSt('');
+    D.extra=(await IDB.get('fl_sp'))||[];D.species=mergeSp();ready=true;setSt('');
   }catch(e){setSt('Storage is unavailable here – nothing will be saved')}
   render();
 }
@@ -205,7 +206,7 @@ const vPlants=()=>{
   const c=pos||last,L=D.plants.map(p=>({p,d:c?dist(c,p):null})).sort((a,b)=>c?a.d-b.d:a.p.sci.localeCompare(b.p.sci)).slice(0,20);
   return `<div class="hd"><div><h1>Plants</h1><div class="m">Identify and track plants near you</div></div><button class="pri sm" data-go="pnew">+ New</button></div>
 <h2>Nearest plants (${L.length})</h2><div class="grid">${L.map(({p,d})=>`<div class="card pc" data-pl="${p.id}">${p.photo?`<img class="pimg" data-b="${esc(p.photo.id)}" alt="">`:'<div class="pimg"></div>'}<div class="pb"><div class="sci">${esc(p.sci)}</div><div class="m">${esc(p.com)}</div><div class="m">${d==null?'Distance unknown':Math.round(d)+'m away'}</div></div></div>`).join('')||'<p class="m">No plants yet.</p>'}</div>
-<div class="card narrow"><h2>Species list</h2><p class="m">${D.species.length} species loaded. Import a CSV with scientific name and common name columns.</p><input id="csv" type="file" accept=".csv,text/csv"></div>`;
+<div class="card narrow"><h2>Species list</h2><p class="m">${D.species.length} species included.</p></div>`;
 };
 const vPNew=()=>`<div class="card narrow"><button class="lnk" data-go="plants">← Plants</button><h1>New plant</h1><div id="gst"></div>${mrow}
 <label class="lb">Species</label><input id="sq" placeholder="Type 3+ letters of a scientific or common name" autocomplete="off" value="${esc(P.q)}"><div id="sr">${P.sp?chip(P.sp):''}</div>
@@ -298,19 +299,6 @@ async function balance(){
   if(!can())return;const A=D.actions.filter(a=>a.status==='pending');if(!A.length)return;
   const o=plan(A);for(const a of A)await put('actions',withPlan(a,o));render();toast('Schedule balanced');
 }
-function importCsv(f){
-  if(!f||!can())return;
-  Papa.parse(f,{skipEmptyLines:true,complete:async r=>{
-    const R=r.data,h=(R[0]||[]).map(String);let a=h.findIndex(x=>/scientific|species|latin/i.test(x)),hd=a>-1;
-    if(!hd&&h.some(x=>/name|common/i.test(x))){hd=true;a=0}
-    if(!hd)a=0;
-    const c=hd?h.findIndex((x,i)=>i!==a&&/common|name|vernacular/i.test(x)):1,m=new Map();
-    R.slice(hd?1:0).forEach(x=>{const s=String(x[a]||'').trim();if(s&&!m.has(s.toLowerCase()))m.set(s.toLowerCase(),[s,c>-1?String(x[c]||'').trim():''])});
-    const L=[...m.values()].sort((x,y)=>x[0].localeCompare(y[0]));
-    if(!L.length)return toast('No species found in that file');
-    D.species=L;await saveSp();toast(L.length+' species imported');render();
-  }});
-}
 /* backup: ZIP with data.json, the media files and an index */
 async function saveBlob(name,blob){
   const f=new File([blob],name,{type:blob.type});
@@ -320,7 +308,7 @@ async function saveBlob(name,blob){
 async function exportZip(){
   toast('Preparing export…');
   const z=new JSZip(),idx=[];
-  z.file('data.json',JSON.stringify({app:'fieldlog',v:1,exported:new Date().toISOString(),sites:D.sites,notes:D.notes,actions:D.actions,plants:D.plants,logs:D.logs,species:D.species}));
+  z.file('data.json',JSON.stringify({app:'fieldlog',v:1,exported:new Date().toISOString(),sites:D.sites,notes:D.notes,actions:D.actions,plants:D.plants,logs:D.logs,species:D.extra}));
   for(const m of [...D.notes,...D.logs].flatMap(r=>r.media||[])){
     const b=await IDB.get('b_'+m.id);if(!b)continue;
     const p='media/'+m.id+'.'+(b.type.split('/')[1]||'bin').replace('quicktime','mov').replace('jpeg','jpg');
@@ -335,7 +323,7 @@ async function importZip(f){
   try{
     const z=await JSZip.loadAsync(f),j=JSON.parse(await z.file('data.json').async('string'));let n=0;
     for(const k of KS){const have=new Set(D[k].map(x=>x.id));for(const r of j[k]||[])if(!have.has(r.id)){D[k].push(r);n++}await IDB.set('fl_'+k,D[k])}
-    if(!D.species.length&&(j.species||[]).length){D.species=j.species;await saveSp()}
+    for(const s of j.species||[])if(!D.species.some(x=>nrm(x[0])===nrm(s[0])))D.extra.push(s);D.species=mergeSp();await saveSp();
     for(const [p,e] of Object.entries(z.files)){
       if(e.dir||!p.startsWith('media/'))continue;
       const id=p.slice(6).replace(/\.[^.]+$/,''),ext=p.split('.').pop();
@@ -357,7 +345,6 @@ document.addEventListener('change',async e=>{
   else if(i==='fty')N.fty=t.value;
   else if(i==='ps')P.site=t.value;
   else if(i==='dsel'){cur=t.value;render()}
-  else if(i==='csv')importCsv(t.files[0]);
   else if(i==='zip')importZip(t.files[0]);
   else if(t.dataset.f){addFiles(t.dataset.f,t.files);t.value=''}
   else if(t.dataset.dur){const a=D.actions.find(x=>x.id===t.dataset.dur),h=+t.value;if(!a||!(h>0)||!can())return;const b={...a,hours:h};await put('actions',withPlan(b,plan([b])));render()}
@@ -377,7 +364,7 @@ document.addEventListener('click',async e=>{
     if(d.sp==='x'){P.sp=null;P.q='';$('#sq').value='';r.innerHTML=''}
     else{
       let s=d.sp==='+'?null:D.species.find(x=>x[0]===d.sp);
-      if(!s){const n=P.q.trim();s=D.species.find(x=>nrm(x[0])===nrm(n));if(!s){s=[n,''];D.species.push(s);D.species.sort((x,y)=>x[0].localeCompare(y[0]));await saveSp()}}
+      if(!s){const n=P.q.trim();s=D.species.find(x=>nrm(x[0])===nrm(n));if(!s){s=[n,''];D.species.push(s);D.extra.push(s);D.species.sort((x,y)=>x[0].localeCompare(y[0]));await saveSp()}}
       P.sp=s;P.q=s[0];$('#sq').value=s[0];r.innerHTML=chip(s);
     }
   }
