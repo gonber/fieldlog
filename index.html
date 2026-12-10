@@ -53,6 +53,7 @@ textarea{resize:vertical}button{cursor:pointer}
 .chip{display:inline-flex;gap:8px;align-items:center;background:var(--soft);border-radius:99px;padding:8px 14px;margin:6px 0}
 .del{border:0;background:none;color:var(--bad);font-weight:600;margin-top:16px}
 .wl{display:flex;gap:10px;align-items:center;margin:6px 0}.wl span:first-child{width:92px}.wl i{height:8px;border-radius:4px;background:var(--g);flex:none}.wl i.over{background:var(--bad)}
+#lb{position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.92);display:flex;align-items:center;justify-content:center}#lb img{max-width:100%;max-height:100%;object-fit:contain}
 #toast{position:fixed;left:0;right:0;bottom:0;padding:12px 12px calc(12px + env(safe-area-inset-bottom,0px));text-align:center;background:var(--ink);color:var(--bg);display:none;z-index:20}
 </style>
 </head>
@@ -61,7 +62,8 @@ textarea{resize:vertical}button{cursor:pointer}
 <nav id="nav"></nav>
 <p class="m" id="st">Loading…</p>
 <main id="v"></main>
-<p class="m" id="ft" style="text-align:center;margin:0 0 40px">FieldLog v3 · <button class="lnk" id="upd" style="padding:0">Check for updates</button></p>
+<p class="m" id="ft" style="text-align:center;margin:0 0 40px">FieldLog v4 · <button class="lnk" id="upd" style="padding:0">Check for updates</button></p>
+<div id="lb" hidden><img id="lbi" alt=""></div>
 <div id="toast"></div>
 <script>
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
@@ -69,7 +71,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const uid=()=>crypto.randomUUID?crypto.randomUUID():Date.now()+Math.random().toString(36).slice(2);
 const nrm=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 const D={sites:[],notes:[],actions:[],plants:[],logs:[],species:[],extra:[]},KS=['sites','notes','actions','plants','logs'],CAP=5;
-const N={site:'__new',name:'',text:'',fa:false,ft:'',fty:'by',fd:'',fh:'1'},P={sp:null,site:'',q:''},O={text:''},pend={n:[],p:[],o:[]},F={sq:''};
+const N={site:'__new',name:'',text:'',fa:false,ft:'',fty:'by',fd:'',fh:'1'},P={sp:null,site:'',q:''},O={text:''},pend={n:[],p:[],o:[]},F={sq:''},PG={n:20,l:20,s:60};
 let db=null,base='',ready=false,svc={assets:true},page='note',cur='',pid='',editN='',pos=null,last=null,wid=null,gerr='',lastAcc=null,tt,dt0,st,armed='';
 const toast=m=>{const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(tt);tt=setTimeout(()=>t.style.display='none',4000)};
 const setSt=m=>{$('#st').textContent=m;$('#st').hidden=!m};
@@ -85,11 +87,11 @@ const fD=s=>dd(s).toLocaleDateString('en-GB'),fT=t=>new Date(t).toLocaleString('
 /* storage: IndexedDB through idb-keyval; photos and videos are kept as blobs */
 const IDB=idbKeyval,urls=new Map();
 async function put(k,o){
-  const i=D[k].findIndex(x=>x.id===o.id);i<0?D[k].push(o):D[k][i]=o;
+  const i=D[k].findIndex(x=>x.id===o.id);i<0?D[k].push(o):D[k][i]=o;if(k==='notes')SI=null;
   try{await IDB.set('fl_'+k,D[k])}catch(e){toast('Could not save')}
 }
 async function del(k,id){
-  D[k]=D[k].filter(x=>x.id!==id);
+  D[k]=D[k].filter(x=>x.id!==id);if(k==='notes')SI=null;
   try{await IDB.set('fl_'+k,D[k])}catch(e){toast('Could not delete')}
 }
 const mergeSp=()=>{const m=new Map();for(const s of [...(window.SPECIES||[]),...D.extra]){const k=nrm(s[0]);if(!m.has(k))m.set(k,s)}return [...m.values()].sort((a,b)=>a[0].localeCompare(b[0]))};
@@ -101,11 +103,20 @@ async function load(){
   }catch(e){setSt('Storage is unavailable here – nothing will be saved')}
   render();
 }
-async function hydrate(){
-  for(const el of $$('[data-b]')){const id=el.dataset.b;let u=urls.get(id);
-    if(!u){const b=await IDB.get('b_'+id);if(!b)continue;u=URL.createObjectURL(b);urls.set(id,u)}
-    el.src=u}
+const urlOf=async k=>{let u=urls.get(k);if(u)return u;const b=await IDB.get(k);if(!b)return '';u=URL.createObjectURL(b);urls.set(k,u);return u};
+async function thumbOf(id){
+  const k='t_'+id;let u=urls.get(k);if(u)return u;
+  let b=await IDB.get(k);
+  if(!b){const full=await IDB.get('b_'+id);if(!full)return '';b=await shrink(full,640,.72);if(b!==full)IDB.set(k,b)}
+  u=URL.createObjectURL(b);urls.set(k,u);return u;
 }
+const io=new IntersectionObserver(es=>es.forEach(async e=>{
+  if(!e.isIntersecting)return;const el=e.target;io.unobserve(el);
+  const u=el.tagName==='IMG'&&!el.dataset.full?await thumbOf(el.dataset.b):await urlOf('b_'+el.dataset.b);
+  if(u)el.src=u;
+}),{rootMargin:'300px'});
+function hydrate(){$$('[data-b]').forEach(el=>io.observe(el))}
+async function openLb(id){const u=await urlOf('b_'+id);if(!u)return;$('#lbi').src=u;$('#lb').hidden=false}
 /* position: GPS until 5 m, or validated typed coordinates */
 function gui(){
   const b=$('#gst');if(!b)return;let t,s,sp='';
@@ -150,15 +161,15 @@ function addFiles(f,files){
     pend[f].push({b:x,v,u:URL.createObjectURL(x)})}
   $('#pv-'+f).innerHTML=prev(f);
 }
-async function shrink(f){
-  try{const b=await createImageBitmap(f),k=Math.min(1,1600/Math.max(b.width,b.height)),c=document.createElement('canvas');
+async function shrink(f,M=1600,Q=.82){
+  try{const b=await createImageBitmap(f),k=Math.min(1,M/Math.max(b.width,b.height)),c=document.createElement('canvas');
     c.width=Math.round(b.width*k);c.height=Math.round(b.height*k);c.getContext('2d').drawImage(b,0,0,c.width,c.height);
-    return await new Promise(r=>c.toBlob(r,'image/jpeg',.82))||f}catch(e){return f}
+    return await new Promise(r=>c.toBlob(r,'image/jpeg',Q))||f}catch(e){return f}
 }
 async function upload(f){
-  const o=[];for(const x of pend[f]){const id=uid();await IDB.set('b_'+id,x.v?x.b:await shrink(x.b));o.push({id,u:'',t:x.v?'v':'i'})}return o;
+  const o=[];for(const x of pend[f]){const id=uid();if(x.v)await IDB.set('b_'+id,x.b);else{const fb=await shrink(x.b);await IDB.set('b_'+id,fb);await IDB.set('t_'+id,await shrink(fb,640,.72))}o.push({id,u:'',t:x.v?'v':'i'})}return o;
 }
-const dropMedia=a=>(a||[]).forEach(m=>{IDB.del('b_'+m.id);const u=urls.get(m.id);if(u){URL.revokeObjectURL(u);urls.delete(m.id)}});
+const dropMedia=a=>(a||[]).forEach(m=>{for(const k of ['b_'+m.id,'t_'+m.id]){IDB.del(k);const u=urls.get(k);if(u){URL.revokeObjectURL(u);urls.delete(k)}}});
 /* scheduling: Mon–Fri, 5 h a day, finish by due date */
 function plan(list){
   const used={},out={},t0=nW(ymd(new Date()));
@@ -177,13 +188,15 @@ function plan(list){
 const withPlan=(a,o)=>({...a,alloc:o[a.id],start:o[a.id][0].d});
 /* phrase suggestions from earlier notes */
 const cutAt=v=>Math.max(v.lastIndexOf('\n'),v.lastIndexOf('.'),v.lastIndexOf('!'),v.lastIndexOf('?'))+1;
+let SI=null;
+const sentIdx=()=>{const m={};D.notes.forEach(n=>(n.text||'').split(/(?<=[.!?])\s+|\n+/).forEach(s=>{s=s.trim();if(s.length>2){const k=s.toLowerCase();(m[k]=m[k]||{s,l:k,n:0}).n++}}));return Object.values(m)};
 function suggest(){
   const box=$('#sug');if(!box)return;
   const v=N.text,frag=v.slice(cutAt(v)).trimStart(),q=frag.toLowerCase();
   if(frag.length<3){box.innerHTML='';return}
-  const m={};D.notes.forEach(n=>(n.text||'').split(/(?<=[.!?])\s+|\n+/).forEach(s=>{s=s.trim();if(s.length>2){const k=s.toLowerCase();(m[k]=m[k]||{s,n:0}).n++}}));
-  const r=Object.values(m).map(x=>{const l=x.s.toLowerCase();return{...x,p:l===q?0:l.startsWith(q)?2:l.includes(q)?1:0}}).filter(x=>x.p).sort((a,b)=>b.p-a.p||b.n-a.n).slice(0,5);
-  box.innerHTML=r.map(x=>`<button class="sg" data-sg="${esc(x.s)}">${esc(x.s)}</button>`).join('');
+  const r=[];for(const x of (SI||(SI=sentIdx()))){const p=x.l===q?0:x.l.startsWith(q)?2:x.l.includes(q)?1:0;if(p)r.push({x,p})}
+  r.sort((a,b)=>b.p-a.p||b.x.n-a.x.n);
+  box.innerHTML=r.slice(0,5).map(({x})=>`<button class="sg" data-sg="${esc(x.s)}">${esc(x.s)}</button>`).join('');
 }
 /* species search */
 function spInput(v){
@@ -216,20 +229,24 @@ ${picker('p')}<button class="pri" id="sv" disabled>Save plant</button></div>`;
 const vPlant=()=>{
   const p=D.plants.find(x=>x.id===pid);if(!p)return '<p class="m">Plant not found.</p>';
   const L=D.logs.filter(l=>l.plant===p.id).sort((a,b)=>b.ts.localeCompare(a.ts)),s=D.sites.find(x=>x.id===p.site);
-  return `<div class="card narrow"><button class="lnk" data-go="plants">← Plants</button>${p.photo?`<img class="pimg big" data-b="${esc(p.photo.id)}" alt="">`:''}<h1 class="sci">${esc(p.sci)}</h1><div class="m">${esc(p.com)}${s?' · '+esc(s.name):''} · ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</div>
-<h2>Observations (${L.length})</h2>${L.map(l=>`<div class="note"><div class="m">${fT(l.ts)}</div><div class="n">${esc(l.text)}</div>${(l.media||[]).map(m=>m.t==='v'?mediaH([m]):`<span class="pv"><img class="th" data-b="${esc(m.id)}" alt=""></span><button class="ic" data-dp="${p.id}:${m.id}">Use as photo</button>`).join('')}</div>`).join('')||'<p class="m">No observations yet.</p>'}
+  return `<div class="card narrow"><button class="lnk" data-go="plants">← Plants</button>${p.photo?`<img class="pimg big" data-b="${esc(p.photo.id)}" data-full="1" alt="">`:''}<h1 class="sci">${esc(p.sci)}</h1><div class="m">${esc(p.com)}${s?' · '+esc(s.name):''} · ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</div>
+<h2>Observations (${L.length})</h2>${L.slice(0,PG.l).map(l=>`<div class="note"><div class="m">${fT(l.ts)}</div><div class="n">${esc(l.text)}</div>${(l.media||[]).map(m=>m.t==='v'?mediaH([m]):`<span class="pv"><img class="th" data-b="${esc(m.id)}" alt=""></span><button class="ic" data-dp="${p.id}:${m.id}">Use as photo</button>`).join('')}</div>`).join('')||'<p class="m">No observations yet.</p>'}${L.length>PG.l?`<button class="out" data-more="l">Show more (${L.length-PG.l} more)</button>`:''}
 <h2>Add observation</h2><textarea id="oq" rows="3" placeholder="What changed?">${esc(O.text)}</textarea>${picker('o')}<button class="pri" id="ob">Add observation</button>
 <button class="del" data-del="plants:${p.id}">Delete plant</button></div>`;
 };
-const sgrid=()=>{const q=F.sq.toLowerCase();return D.sites.filter(s=>s.name.toLowerCase().includes(q)).map(s=>`<div class="card sc" data-site="${s.id}"><div class="m" style="text-align:right">→</div><b style="font-size:18px">${esc(s.name)}</b><div class="m">${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}</div><div>${cnt(D.notes.filter(n=>n.site===s.id).length,'note')} · ${cnt(D.plants.filter(p=>p.site===s.id).length,'plant')}</div></div>`).join('')||'<p class="m">No sites found.</p>'};
-const vSites=()=>`<div class="hd"><div><h1>Site directory</h1><div class="m">Search and select a site to view its dashboard.</div></div><button class="out" id="ez">Export ZIP</button></div><input id="sq2" placeholder="Search site names…" value="${esc(F.sq)}"><div class="grid" id="sg">${sgrid()}</div><div class="card narrow"><h2>Restore a backup</h2><p class="m">Choose a ZIP exported from FieldLog. Records already here are kept and missing ones are added.</p><input id="zip" type="file" accept=".zip,application/zip"></div>`;
+const sgrid=()=>{
+  const q=F.sq.toLowerCase(),cn={},cp={};D.notes.forEach(n=>cn[n.site]=(cn[n.site]||0)+1);D.plants.forEach(p=>cp[p.site]=(cp[p.site]||0)+1);
+  const L=D.sites.filter(s=>s.name.toLowerCase().includes(q));
+  return L.slice(0,PG.s).map(s=>`<div class="card sc" data-site="${s.id}"><div class="m" style="text-align:right">→</div><b style="font-size:18px">${esc(s.name)}</b><div class="m">${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}</div><div>${cnt(cn[s.id]||0,'note')} · ${cnt(cp[s.id]||0,'plant')}</div></div>`).join('')+(L.length>PG.s?`<button class="out" data-more="s" style="grid-column:1/-1">Show more (${L.length-PG.s} more)</button>`:'')||'<p class="m">No sites found.</p>'
+};
+const vSites=()=>`<div class="hd"><div><h1>Site directory</h1><div class="m">Search and select a site to view its dashboard.</div></div></div><input id="sq2" placeholder="Search site names…" value="${esc(F.sq)}"><div class="grid" id="sg">${sgrid()}</div><div class="card narrow"><h2>Backup</h2><p class="m">Export one month at a time: its notes and observations with their photos and videos. “Everything, no media” is small and holds all records. A very large month is split into parts.</p><select id="bm">${months().map(([k,c])=>`<option value="${k}">${k} · ${c} media</option>`).join('')}<option value="data">Everything, no media</option></select><button class="out" id="ez">Export ZIP</button><h2>Restore</h2><p class="m">Choose a ZIP exported from FieldLog. Records already here are kept and missing ones are added.</p><input id="zip" type="file" accept=".zip,application/zip"></div>`;
 const vDash=()=>{
   const hd='<div><h1>Site dashboard</h1><div class="m">Notes and follow-up tasks</div></div>',s=D.sites.find(x=>x.id===cur)||D.sites[0];
   if(!s)return `<div class="hd">${hd}</div><p class="m">No sites yet. Log a note to create one.</p>`;
   cur=s.id;
   const NS=D.notes.filter(n=>n.site===s.id).sort((a,b)=>b.ts.localeCompare(a.ts)),A=D.actions.filter(a=>a.site===s.id&&a.status==='pending').sort((a,b)=>a.start.localeCompare(b.start)),PL=D.plants.filter(p=>p.site===s.id);
   return `<div class="hd">${hd}<div class="r"><select id="dsel">${sOpts(s.id)}</select><button class="out" data-del="sites:${s.id}">Delete</button></div></div>
-<div class="card"><h2>Notes (${NS.length})</h2>${NS.map(n=>editN===n.id?`<div class="note"><textarea id="en" rows="4">${esc(n.text)}</textarea><button class="out" data-ns="${n.id}">Save</button> <button class="out" data-ne="">Cancel</button></div>`:`<div class="note"><div class="hd2"><b class="m">${fT(n.ts)}</b><span><button class="ic" data-ne="${n.id}">Edit</button><button class="ic" data-del="notes:${n.id}">Delete</button></span></div><div class="n">${esc(n.text)}</div>${mediaH(n.media)}</div>`).join('')||'<p class="m">No notes yet.</p>'}</div>
+<div class="card"><h2>Notes (${NS.length})</h2>${NS.slice(0,PG.n).map(n=>editN===n.id?`<div class="note"><textarea id="en" rows="4">${esc(n.text)}</textarea><button class="out" data-ns="${n.id}">Save</button> <button class="out" data-ne="">Cancel</button></div>`:`<div class="note"><div class="hd2"><b class="m">${fT(n.ts)}</b><span><button class="ic" data-ne="${n.id}">Edit</button><button class="ic" data-del="notes:${n.id}">Delete</button></span></div><div class="n">${esc(n.text)}</div>${mediaH(n.media)}</div>`).join('')||'<p class="m">No notes yet.</p>'}${NS.length>PG.n?`<button class="out" data-more="n">Show more (${NS.length-PG.n} more)</button>`:''}</div>
 ${A.length?`<div class="card"><h2>Pending tasks (${A.length})</h2>${A.map(a=>`<div class="note"><b>${esc(a.title)}</b><div class="m">${a.type==='by'?'Finish by':'Start on'} ${fD(a.target)} · ${a.hours} h · starts ${fD(a.start)}</div></div>`).join('')}</div>`:''}
 ${PL.length?`<div class="card"><h2>Plants (${PL.length})</h2>${PL.map(p=>`<div class="note" data-pl="${p.id}" style="cursor:pointer"><i>${esc(p.sci)}</i> <span class="m">${esc(p.com)}</span></div>`).join('')}</div>`:''}`;
 };
@@ -245,7 +262,7 @@ return `<div class="card"><b>${esc(a.title)}</b><div class="m">${esc(s?s.name:''
 };
 const PAGES={note:vNote,plants:vPlants,pnew:vPNew,plant:vPlant,sites:vSites,dash:vDash,sched:vSched};
 const NAV=[['note','New Note'],['plants','Plants'],['sites','Sites'],['dash','Dashboard'],['sched','Scheduler']];
-function go(p){page=p;render();scrollTo(0,0)}
+function go(p){page=p;PG.n=PG.l=20;PG.s=60;render();scrollTo(0,0)}
 function render(){
   $('#v').innerHTML=PAGES[page]();
   const on=page==='pnew'||page==='plant'?'plants':page;
@@ -306,17 +323,24 @@ async function saveBlob(name,blob){
   try{if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f]});return}}catch(e){if(e.name==='AbortError')return}
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();
 }
+const months=()=>{const m={};[...D.notes,...D.logs].forEach(r=>{const k=r.ts.slice(0,7);m[k]=(m[k]||0)+(r.media||[]).length});return Object.keys(m).sort().reverse().map(k=>[k,m[k]])};
+const PT={};
 async function exportZip(){
+  const v=$('#bm').value;if(!v)return toast('Nothing to export yet');
   toast('Preparing export…');
-  const z=new JSZip(),idx=[];
-  z.file('data.json',JSON.stringify({app:'fieldlog',v:1,exported:new Date().toISOString(),sites:D.sites,notes:D.notes,actions:D.actions,plants:D.plants,logs:D.logs,species:D.extra}));
-  for(const m of [...D.notes,...D.logs].flatMap(r=>r.media||[])){
+  const all=v==='data',sel=r=>all||r.ts.slice(0,7)===v,notes=D.notes.filter(sel),logs=D.logs.filter(sel),ch=[[]];let sz=0;
+  if(!all)for(const m of [...notes,...logs].flatMap(r=>r.media||[])){
     const b=await IDB.get('b_'+m.id);if(!b)continue;
-    const p='media/'+m.id+'.'+(b.type.split('/')[1]||'bin').replace('quicktime','mov').replace('jpeg','jpg');
-    z.file(p,b);idx.push({id:m.id,file:p,type:m.t==='v'?'video':'image'});
+    if(sz+b.size>200e6&&ch[ch.length-1].length){ch.push([]);sz=0}
+    ch[ch.length-1].push({m,b});sz+=b.size;
   }
+  const i=Math.min(PT[v]||0,ch.length-1),z=new JSZip(),idx=[];
+  z.file('data.json',JSON.stringify({app:'fieldlog',v:2,exported:new Date().toISOString(),sites:D.sites,notes,actions:D.actions,plants:D.plants,logs,species:D.extra}));
+  for(const {m,b} of ch[i]){const p='media/'+m.id+'.'+(b.type.split('/')[1]||'bin').replace('quicktime','mov').replace('jpeg','jpg');z.file(p,b);idx.push({id:m.id,file:p,type:m.t==='v'?'video':'image'})}
   z.file('media-index.json',JSON.stringify(idx,null,1));
-  await saveBlob('fieldlog-'+ymd(new Date())+'.zip',await z.generateAsync({type:'blob',compression:'STORE'}));
+  await saveBlob('fieldlog-'+v+(ch.length>1?'-part'+(i+1):'')+'.zip',await z.generateAsync({type:'blob',compression:'STORE'}));
+  PT[v]=i+1<ch.length?i+1:0;
+  toast(ch.length>1?'Part '+(i+1)+' of '+ch.length+(PT[v]?' saved – tap Export again for the next part':' saved – all parts done'):'Export ready');
 }
 async function importZip(f){
   if(!f||!can())return;
@@ -330,7 +354,7 @@ async function importZip(f){
       const id=p.slice(6).replace(/\.[^.]+$/,''),ext=p.split('.').pop();
       if(!(await IDB.get('b_'+id)))await IDB.set('b_'+id,new Blob([await e.async('arraybuffer')],{type:MT[ext]||''}));
     }
-    toast(n+' records added');render();
+    SI=null;toast(n+' records added');render();
   }catch(e){toast('That file isn’t a FieldLog backup')}
 }
 /* events */
@@ -345,12 +369,14 @@ document.addEventListener('change',async e=>{
   else if(i==='fa'){N.fa=t.checked;$('#fz').hidden=!t.checked}
   else if(i==='fty')N.fty=t.value;
   else if(i==='ps')P.site=t.value;
-  else if(i==='dsel'){cur=t.value;render()}
+  else if(i==='dsel'){cur=t.value;PG.n=20;render()}
   else if(i==='zip')importZip(t.files[0]);
   else if(t.dataset.f){addFiles(t.dataset.f,t.files);t.value=''}
   else if(t.dataset.dur){const a=D.actions.find(x=>x.id===t.dataset.dur),h=+t.value;if(!a||!(h>0)||!can())return;const b={...a,hours:h};await put('actions',withPlan(b,plan([b])));render()}
 });
 document.addEventListener('click',async e=>{
+  if(e.target.closest('#lb')){$('#lb').hidden=true;return}
+  const im=e.target.closest('img.th[data-b]');if(im){openLb(im.dataset.b);return}
   const b=e.target.closest('button,[data-site],[data-pl]');if(!b)return;const d=b.dataset,i=b.id;
   if(d.go)go(d.go);
   else if(d.site){cur=d.site;go('dash')}
@@ -359,6 +385,7 @@ document.addEventListener('click',async e=>{
     if(armed!==d.del){armed=d.del;b.dataset.t=b.textContent;b.textContent='Tap again to confirm';clearTimeout(dt0);dt0=setTimeout(()=>{armed='';b.textContent=b.dataset.t},3000)}
     else{armed='';clearTimeout(dt0);await remove(d.del)}
   }
+  else if(d.more){PG[d.more]+=d.more==='s'?60:20;render()}
   else if(d.sg){const t=$('#nt'),v=t.value,k=cutAt(v);t.value=N.text=v.slice(0,k)+v.slice(k).match(/^\s*/)[0]+d.sg;$('#sug').innerHTML='';t.focus()}
   else if(d.sp){
     const r=$('#sr');
