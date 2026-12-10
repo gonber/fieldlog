@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FieldLog</title>
+<meta name="theme-color" content="#1c7a5b"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="FieldLog"><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+
+<script src="papaparse.min.js"></script><script src="jszip.min.js"></script><script src="idb-keyval.js"></script>
+<style>
+:root{--bg:#fff;--card:#fff;--ink:#0d1712;--mut:#5d7468;--line:#e2e8e4;--g:#1c7a5b;--gd:#a6cbbf;--soft:#f1f4f2;--bad:#b3392a;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1512;--card:#161d19;--ink:#e9efeb;--mut:#93a89c;--line:#27312c;--g:#3fae88;--gd:#2a5a49;--soft:#1c2520;--bad:#e58b7c;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f1512;--card:#161d19;--ink:#e9efeb;--mut:#93a89c;--line:#27312c;--g:#3fae88;--gd:#2a5a49;--soft:#1c2520;--bad:#e58b7c;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);background:var(--bg);z-index:10}
+.top{padding:14px 16px 0;max-width:1100px;margin:0 auto}.logo{font-weight:800;font-size:24px;letter-spacing:-.02em}.logo b{color:var(--g)}
+nav{position:sticky;top:env(safe-area-inset-top,0px);z-index:11;background:var(--bg);display:flex;gap:4px;overflow-x:auto;padding:12px 16px;border-bottom:1px solid var(--line)}
+nav button{border:0;background:none;color:var(--mut);font-weight:600;padding:10px 16px;border-radius:99px;white-space:nowrap}
+nav button.on{background:var(--g);color:#fff}
+main,#st{max-width:1100px;margin:0 auto;padding:8px 16px 80px;box-sizing:border-box}
+#st{padding-bottom:0}
+h1{font-size:30px;line-height:1.15;margin:4px 0 6px;letter-spacing:-.02em}h2{font-size:18px;margin:18px 0 8px}
+input,select,textarea,button{font:inherit;color:var(--ink)}
+input,select,textarea{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 16px;width:100%;box-sizing:border-box;margin:6px 0}
+textarea{resize:vertical}button{cursor:pointer}
+.pri{background:var(--g);color:#fff;border:0;border-radius:18px;padding:16px;width:100%;font-weight:700;font-size:17px;margin-top:14px}
+.pri:disabled{background:var(--gd);cursor:not-allowed}.pri.sm{width:auto;margin:0;padding:12px 20px;font-size:15px}
+.out,.ic{border:1px solid var(--line);background:var(--card);border-radius:99px;padding:9px 16px;font-weight:600}
+.ic{padding:6px 12px;font-size:13px;margin-left:4px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:24px;padding:24px;margin:12px 0;box-shadow:0 1px 3px rgba(0,0,0,.05)}
+.narrow{max-width:640px;margin:12px auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:16px}.grid .card{margin:0}
+.hd{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin:22px 0 14px}
+.r{display:flex;gap:8px;align-items:center}.r>*{flex:1;min-width:0}.r>button{flex:none}
+.m{color:var(--mut);font-size:14px}.bad{color:var(--bad)}.c{text-align:center;margin:40px}
+.eb{color:var(--g);font-weight:700;letter-spacing:.14em;text-transform:uppercase;font-size:13px}
+.lb{display:block;font-weight:700;margin-top:16px}
+.gps{display:flex;gap:14px;align-items:center;background:var(--soft);border:1px solid var(--line);border-radius:16px;padding:16px;margin:14px 0 6px}
+.sp{flex:none;width:22px;height:22px;border:2.5px solid var(--line);border-top-color:var(--g);border-radius:50%;animation:s 1s linear infinite}@keyframes s{to{transform:rotate(360deg)}}
+.drop{display:block;border:1.5px dashed var(--line);border-radius:16px;padding:16px;text-align:center;font-weight:600;background:var(--soft);cursor:pointer;margin:10px 0}
+.chk{display:flex;gap:10px;align-items:center;border:1px solid var(--line);border-radius:16px;padding:14px 16px;margin:10px 0;font-weight:600}.chk input{width:auto;margin:0}
+.sg{display:block;width:100%;text-align:left;border:1px solid var(--line);background:var(--card);border-radius:12px;padding:10px 12px;margin:4px 0}
+.note{border-left:3px solid var(--line);padding-left:14px;margin:14px 0}.n{white-space:pre-wrap;margin:4px 0}
+.hd2{display:flex;justify-content:space-between;align-items:center}
+.th{width:110px;height:110px;object-fit:cover;border-radius:12px;margin:6px 6px 0 0;vertical-align:top}
+.pv{position:relative;display:inline-block}.x{position:absolute;top:10px;right:10px;border:0;border-radius:50%;width:24px;height:24px;background:rgba(0,0,0,.6);color:#fff}
+.pc,.sc{cursor:pointer;padding:0;overflow:hidden}.sc{padding:20px}.pb{padding:16px}
+.pimg{width:100%;aspect-ratio:16/7;object-fit:cover;background:var(--soft);display:block}.big{border-radius:16px;aspect-ratio:16/9;margin:10px 0}
+.sci{font-style:italic;font-weight:700;font-size:19px}
+.lnk{border:0;background:none;color:var(--g);font-weight:600;padding:0 0 8px}
+.chip{display:inline-flex;gap:8px;align-items:center;background:var(--soft);border-radius:99px;padding:8px 14px;margin:6px 0}
+.del{border:0;background:none;color:var(--bad);font-weight:600;margin-top:16px}
+.wl{display:flex;gap:10px;align-items:center;margin:6px 0}.wl span:first-child{width:92px}.wl i{height:8px;border-radius:4px;background:var(--g);flex:none}.wl i.over{background:var(--bad)}
+#toast{position:fixed;left:0;right:0;bottom:0;padding:12px 12px calc(12px + env(safe-area-inset-bottom,0px));text-align:center;background:var(--ink);color:var(--bg);display:none;z-index:20}
+</style>
+</head>
+<body>
+<div class="top"><span class="logo">FIELD<b>LOG</b></span></div>
+<nav id="nav"></nav>
+<p class="m" id="st">Loading…</p>
+<main id="v"></main>
+<div id="toast"></div>
+<script>
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uid=()=>crypto.randomUUID?crypto.randomUUID():Date.now()+Math.random().toString(36).slice(2);
+const nrm=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+const D={sites:[],notes:[],actions:[],plants:[],logs:[],species:[]},KS=['sites','notes','actions','plants','logs'],CAP=5;
+const N={site:'__new',name:'',text:'',fa:false,ft:'',fty:'by',fd:'',fh:'1'},P={sp:null,site:'',q:''},O={text:''},pend={n:[],p:[],o:[]},F={sq:''};
+let db=null,base='',ready=false,svc={assets:true},page='note',cur='',pid='',editN='',pos=null,last=null,wid=null,gerr='',lastAcc=null,tt,dt0,st,armed='';
+const toast=m=>{const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(tt);tt=setTimeout(()=>t.style.display='none',4000)};
+const setSt=m=>{$('#st').textContent=m;$('#st').hidden=!m};
+const can=()=>ready||(toast('Still loading…'),false);
+const use=n=>window.claude?claude.use(n).catch(()=>null):Promise.resolve(null);
+const cnt=(n,w)=>n+' '+w+(n===1?'':'s');
+/* dates */
+const ymd=d=>d.toLocaleDateString('en-CA'),dd=s=>new Date(s+'T12:00:00');
+const add=(s,n)=>{const d=dd(s);d.setDate(d.getDate()+n);return ymd(d)};
+const isW=s=>{const g=dd(s).getDay();return g>0&&g<6};
+const nW=s=>{while(!isW(s))s=add(s,1);return s},pW=s=>{while(!isW(s))s=add(s,-1);return s};
+const fD=s=>dd(s).toLocaleDateString('en-GB'),fT=t=>new Date(t).toLocaleString('en-GB');
+/* storage: IndexedDB through idb-keyval; photos and videos are kept as blobs */
+const IDB=idbKeyval,urls=new Map();
+async function put(k,o){
+  const i=D[k].findIndex(x=>x.id===o.id);i<0?D[k].push(o):D[k][i]=o;
+  try{await IDB.set('fl_'+k,D[k])}catch(e){toast('Could not save')}
+}
+async function del(k,id){
+  D[k]=D[k].filter(x=>x.id!==id);
+  try{await IDB.set('fl_'+k,D[k])}catch(e){toast('Could not delete')}
+}
+async function saveSp(){try{await IDB.set('fl_sp',D.species)}catch(e){toast('Could not save species')}}
+async function load(){
+  try{
+    for(const k of KS)D[k]=(await IDB.get('fl_'+k))||[];
+    D.species=(await IDB.get('fl_sp'))||[];ready=true;setSt('');
+  }catch(e){setSt('Storage is unavailable here – nothing will be saved')}
+  render();
+}
+async function hydrate(){
+  for(const el of $$('[data-b]')){const id=el.dataset.b;let u=urls.get(id);
+    if(!u){const b=await IDB.get('b_'+id);if(!b)continue;u=URL.createObjectURL(b);urls.set(id,u)}
+    el.src=u}
+}
+/* position: GPS until 5 m, or validated typed coordinates */
+function gui(){
+  const b=$('#gst');if(!b)return;let t,s,sp='';
+  if(pos&&pos.manual){t='Manual position';s=pos.lat.toFixed(5)+', '+pos.lon.toFixed(5)}
+  else if(pos){t='Position ready';s='±'+pos.acc.toFixed(1)+' m · '+pos.lat.toFixed(5)+', '+pos.lon.toFixed(5)}
+  else if(gerr==='policy'){t='This view blocks location access';s='The page can’t ask for it here. Enter coordinates below.'}
+  else if(gerr==='denied'){t='Location access was denied';s='Allow precise location for this page, or enter coordinates below.'}
+  else if(gerr==='nogeo'){t='No location support here';s='Enter coordinates below.'}
+  else{sp='<i class="sp"></i>';t='Finding a 5 m position…';s=(lastAcc!=null?'Now ±'+Math.round(lastAcc)+' m. ':'')+'Allow precise location access to save this '+(page==='note'?'note':'plant')+'.'}
+  b.innerHTML=`<div class="gps">${sp}<div><b>${t}</b><div class="m">${s}</div></div></div>`;
+  const v=$('#sv');if(v)v.disabled=!pos;
+}
+function startGPS(){
+  if(wid!==null)return;
+  if(!navigator.geolocation){gerr='nogeo';return gui()}
+  wid=navigator.geolocation.watchPosition(p=>{
+    const c=p.coords,had=!!last;gerr='';lastAcc=c.accuracy;last={lat:c.latitude,lon:c.longitude};
+    if(c.accuracy<=5&&(!pos||pos.manual||c.accuracy<=pos.acc))pos={lat:c.latitude,lon:c.longitude,acc:c.accuracy};
+    if(page==='plants'&&!had)render();else gui();
+  },e=>{
+    if(e.code===1){const pl=document.permissionsPolicy||document.featurePolicy;gerr=pl&&pl.allowsFeature&&!pl.allowsFeature('geolocation')?'policy':'denied';stopGPS()}
+    gui();
+  },{enableHighAccuracy:true,maximumAge:0,timeout:30000});
+}
+function stopGPS(){if(wid!==null&&navigator.geolocation){navigator.geolocation.clearWatch(wid)}wid=null}
+const mrow='<div class="r"><input id="mc" placeholder="Or enter coordinates: lat, lon" inputmode="text"><button class="out" id="mb">Use</button></div><div class="m bad" id="me"></div>';
+function manual(){
+  const e=$('#me'),m=$('#mc').value.match(/^\s*(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)\s*$/);
+  if(!m){e.textContent='Enter two numbers, like 41.12345, -8.12345';return}
+  const lat=+m[1],lon=+m[2];
+  if(Math.abs(lat)>90||Math.abs(lon)>180){e.textContent='Latitude must be −90 to 90 and longitude −180 to 180';return}
+  e.textContent='';pos={lat,lon,acc:null,manual:true};gui();
+}
+const dist=(a,b)=>{const r=x=>x*Math.PI/180,h=Math.sin(r(b.lat-a.lat)/2)**2+Math.cos(r(a.lat))*Math.cos(r(b.lat))*Math.sin(r(b.lon-a.lon)/2)**2;return 12742000*Math.asin(Math.sqrt(h))};
+/* media */
+const prev=f=>pend[f].map((x,i)=>`<span class="pv">${x.v?`<video class="th" src="${x.u}" muted></video>`:`<img class="th" src="${x.u}" alt="">`}<button class="x" data-rm="${f}:${i}">×</button></span>`).join('');
+const picker=f=>svc.assets?`<label class="drop" for="pf-${f}">Add photos or videos</label><input id="pf-${f}" data-f="${f}" type="file" accept="image/*,video/*" multiple hidden><div id="pv-${f}">${prev(f)}</div>`:'';
+const mediaH=m=>(m||[]).map(x=>x.t==='v'?`<video class="th" data-b="${esc(x.id)}" controls preload="metadata" playsinline></video>`:`<img class="th" data-b="${esc(x.id)}" alt="">`).join('');
+function addFiles(f,files){
+  for(const x of files){const v=x.type.startsWith('video/');
+    
+    pend[f].push({b:x,v,u:URL.createObjectURL(x)})}
+  $('#pv-'+f).innerHTML=prev(f);
+}
+async function shrink(f){
+  try{const b=await createImageBitmap(f),k=Math.min(1,1600/Math.max(b.width,b.height)),c=document.createElement('canvas');
+    c.width=Math.round(b.width*k);c.height=Math.round(b.height*k);c.getContext('2d').drawImage(b,0,0,c.width,c.height);
+    return await new Promise(r=>c.toBlob(r,'image/jpeg',.82))||f}catch(e){return f}
+}
+async function upload(f){
+  const o=[];for(const x of pend[f]){const id=uid();await IDB.set('b_'+id,x.v?x.b:await shrink(x.b));o.push({id,u:'',t:x.v?'v':'i'})}return o;
+}
+const dropMedia=a=>(a||[]).forEach(m=>{IDB.del('b_'+m.id);const u=urls.get(m.id);if(u){URL.revokeObjectURL(u);urls.delete(m.id)}});
+/* scheduling: Mon–Fri, 5 h a day, finish by due date */
+function plan(list){
+  const used={},out={},t0=nW(ymd(new Date()));
+  const take=(day,h)=>{const g=Math.min(h,CAP-(used[day]||0));if(g>0)used[day]=(used[day]||0)+g;return Math.max(g,0)};
+  const give=(a,day,g)=>(out[a.id]=out[a.id]||[]).push({d:day,h:g});
+  const fwd=(a,day,h)=>{while(h>1e-9){day=nW(day);const g=take(day,h);if(g>0){give(a,day,g);h-=g}day=add(day,1)}};
+  list.filter(a=>a.type==='on').forEach(a=>fwd(a,a.target,a.hours));
+  list.filter(a=>a.type!=='on').sort((x,y)=>y.target.localeCompare(x.target)).forEach(a=>{
+    let h=a.hours,day=pW(a.target);
+    while(h>1e-9&&day>=t0){const g=take(day,h);if(g>0){give(a,day,g);h-=g}day=pW(add(day,-1))}
+    if(h>1e-9)fwd(a,a.target<t0?t0:add(a.target,1),h);
+  });
+  for(const k in out)out[k].sort((p,q)=>p.d.localeCompare(q.d));
+  return out;
+}
+const withPlan=(a,o)=>({...a,alloc:o[a.id],start:o[a.id][0].d});
+/* phrase suggestions from earlier notes */
+const cutAt=v=>Math.max(v.lastIndexOf('\n'),v.lastIndexOf('.'),v.lastIndexOf('!'),v.lastIndexOf('?'))+1;
+function suggest(){
+  const box=$('#sug');if(!box)return;
+  const v=N.text,frag=v.slice(cutAt(v)).trimStart(),q=frag.toLowerCase();
+  if(frag.length<3){box.innerHTML='';return}
+  const m={};D.notes.forEach(n=>(n.text||'').split(/(?<=[.!?])\s+|\n+/).forEach(s=>{s=s.trim();if(s.length>2){const k=s.toLowerCase();(m[k]=m[k]||{s,n:0}).n++}}));
+  const r=Object.values(m).map(x=>{const l=x.s.toLowerCase();return{...x,p:l===q?0:l.startsWith(q)?2:l.includes(q)?1:0}}).filter(x=>x.p).sort((a,b)=>b.p-a.p||b.n-a.n).slice(0,5);
+  box.innerHTML=r.map(x=>`<button class="sg" data-sg="${esc(x.s)}">${esc(x.s)}</button>`).join('');
+}
+/* species search */
+function spInput(v){
+  P.q=v;P.sp=null;clearTimeout(st);const r=$('#sr');
+  if(v.trim().length<3){r.innerHTML='';return}
+  st=setTimeout(()=>{const q=nrm(v.trim()),h=D.species.filter(s=>nrm(s[0]+' '+s[1]).includes(q)).slice(0,8);
+    r.innerHTML=h.map(s=>`<button class="sg" data-sp="${esc(s[0])}"><i>${esc(s[0])}</i> ${esc(s[1])}</button>`).join('')+`<button class="sg" data-sp="+">Add “${esc(v.trim())}” as a new species</button>`},600);
+}
+const chip=s=>`<div class="chip"><i>${esc(s[0])}</i> ${esc(s[1])} <button class="del" style="margin:0" data-sp="x">×</button></div>`;
+/* pages */
+const sOpts=sel=>D.sites.map(s=>`<option value="${s.id}"${sel===s.id?' selected':''}>${esc(s.name)}</option>`).join('');
+const vNote=()=>`<div class="card narrow"><div class="eb">Quick capture</div><h1>Log a field note</h1><div id="gst"></div>${mrow}
+<label class="lb">Site</label><select id="ns"><option value="__new">Create a site from this location</option>${sOpts(N.site)}</select>
+<input id="nn" placeholder="New site name" value="${esc(N.name)}"${N.site==='__new'?'':' hidden'}>
+<textarea id="nt" rows="6" placeholder="What did you observe? Start typing for suggestions…">${esc(N.text)}</textarea><div id="sug"></div>
+${picker('n')}
+<label class="chk"><input type="checkbox" id="fa"${N.fa?' checked':''}> Add follow-up action</label>
+<div id="fz"${N.fa?'':' hidden'}><input id="ft" placeholder="Action title" value="${esc(N.ft)}"><div class="r"><select id="fty"><option value="by"${N.fty==='by'?' selected':''}>Finish by</option><option value="on"${N.fty==='on'?' selected':''}>Start on</option></select><input id="fd" type="date" value="${N.fd}"></div><input id="fh" type="number" min="0.5" step="0.5" value="${N.fh}" placeholder="Estimated hours"></div>
+<button class="pri" id="sv" disabled>Save note</button></div>`;
+const vPlants=()=>{
+  const c=pos||last,L=D.plants.map(p=>({p,d:c?dist(c,p):null})).sort((a,b)=>c?a.d-b.d:a.p.sci.localeCompare(b.p.sci)).slice(0,20);
+  return `<div class="hd"><div><h1>Plants</h1><div class="m">Identify and track plants near you</div></div><button class="pri sm" data-go="pnew">+ New</button></div>
+<h2>Nearest plants (${L.length})</h2><div class="grid">${L.map(({p,d})=>`<div class="card pc" data-pl="${p.id}">${p.photo?`<img class="pimg" data-b="${esc(p.photo.id)}" alt="">`:'<div class="pimg"></div>'}<div class="pb"><div class="sci">${esc(p.sci)}</div><div class="m">${esc(p.com)}</div><div class="m">${d==null?'Distance unknown':Math.round(d)+'m away'}</div></div></div>`).join('')||'<p class="m">No plants yet.</p>'}</div>
+<div class="card narrow"><h2>Species list</h2><p class="m">${D.species.length} species loaded. Import a CSV with scientific name and common name columns.</p><input id="csv" type="file" accept=".csv,text/csv"></div>`;
+};
+const vPNew=()=>`<div class="card narrow"><button class="lnk" data-go="plants">← Plants</button><h1>New plant</h1><div id="gst"></div>${mrow}
+<label class="lb">Species</label><input id="sq" placeholder="Type 3+ letters of a scientific or common name" autocomplete="off" value="${esc(P.q)}"><div id="sr">${P.sp?chip(P.sp):''}</div>
+<label class="lb">Site</label><select id="ps"><option value="">No site</option>${sOpts(P.site)}</select>
+${picker('p')}<button class="pri" id="sv" disabled>Save plant</button></div>`;
+const vPlant=()=>{
+  const p=D.plants.find(x=>x.id===pid);if(!p)return '<p class="m">Plant not found.</p>';
+  const L=D.logs.filter(l=>l.plant===p.id).sort((a,b)=>b.ts.localeCompare(a.ts)),s=D.sites.find(x=>x.id===p.site);
+  return `<div class="card narrow"><button class="lnk" data-go="plants">← Plants</button>${p.photo?`<img class="pimg big" data-b="${esc(p.photo.id)}" alt="">`:''}<h1 class="sci">${esc(p.sci)}</h1><div class="m">${esc(p.com)}${s?' · '+esc(s.name):''} · ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</div>
+<h2>Observations (${L.length})</h2>${L.map(l=>`<div class="note"><div class="m">${fT(l.ts)}</div><div class="n">${esc(l.text)}</div>${(l.media||[]).map(m=>m.t==='v'?mediaH([m]):`<span class="pv"><img class="th" data-b="${esc(m.id)}" alt=""></span><button class="ic" data-dp="${p.id}:${m.id}">Use as photo</button>`).join('')}</div>`).join('')||'<p class="m">No observations yet.</p>'}
+<h2>Add observation</h2><textarea id="oq" rows="3" placeholder="What changed?">${esc(O.text)}</textarea>${picker('o')}<button class="pri" id="ob">Add observation</button>
+<button class="del" data-del="plants:${p.id}">Delete plant</button></div>`;
+};
+const sgrid=()=>{const q=F.sq.toLowerCase();return D.sites.filter(s=>s.name.toLowerCase().includes(q)).map(s=>`<div class="card sc" data-site="${s.id}"><div class="m" style="text-align:right">→</div><b style="font-size:18px">${esc(s.name)}</b><div class="m">${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}</div><div>${cnt(D.notes.filter(n=>n.site===s.id).length,'note')} · ${cnt(D.plants.filter(p=>p.site===s.id).length,'plant')}</div></div>`).join('')||'<p class="m">No sites found.</p>'};
+const vSites=()=>`<div class="hd"><div><h1>Site directory</h1><div class="m">Search and select a site to view its dashboard.</div></div><button class="out" id="ez">Export ZIP</button></div><input id="sq2" placeholder="Search site names…" value="${esc(F.sq)}"><div class="grid" id="sg">${sgrid()}</div><div class="card narrow"><h2>Restore a backup</h2><p class="m">Choose a ZIP exported from FieldLog. Records already here are kept and missing ones are added.</p><input id="zip" type="file" accept=".zip,application/zip"></div>`;
+const vDash=()=>{
+  const hd='<div><h1>Site dashboard</h1><div class="m">Notes and follow-up tasks</div></div>',s=D.sites.find(x=>x.id===cur)||D.sites[0];
+  if(!s)return `<div class="hd">${hd}</div><p class="m">No sites yet. Log a note to create one.</p>`;
+  cur=s.id;
+  const NS=D.notes.filter(n=>n.site===s.id).sort((a,b)=>b.ts.localeCompare(a.ts)),A=D.actions.filter(a=>a.site===s.id&&a.status==='pending').sort((a,b)=>a.start.localeCompare(b.start)),PL=D.plants.filter(p=>p.site===s.id);
+  return `<div class="hd">${hd}<div class="r"><select id="dsel">${sOpts(s.id)}</select><button class="out" data-del="sites:${s.id}">Delete</button></div></div>
+<div class="card"><h2>Notes (${NS.length})</h2>${NS.map(n=>editN===n.id?`<div class="note"><textarea id="en" rows="4">${esc(n.text)}</textarea><button class="out" data-ns="${n.id}">Save</button> <button class="out" data-ne="">Cancel</button></div>`:`<div class="note"><div class="hd2"><b class="m">${fT(n.ts)}</b><span><button class="ic" data-ne="${n.id}">Edit</button><button class="ic" data-del="notes:${n.id}">Delete</button></span></div><div class="n">${esc(n.text)}</div>${mediaH(n.media)}</div>`).join('')||'<p class="m">No notes yet.</p>'}</div>
+${A.length?`<div class="card"><h2>Pending tasks (${A.length})</h2>${A.map(a=>`<div class="note"><b>${esc(a.title)}</b><div class="m">${a.type==='by'?'Finish by':'Start on'} ${fD(a.target)} · ${a.hours} h · starts ${fD(a.start)}</div></div>`).join('')}</div>`:''}
+${PL.length?`<div class="card"><h2>Plants (${PL.length})</h2>${PL.map(p=>`<div class="note" data-pl="${p.id}" style="cursor:pointer"><i>${esc(p.sci)}</i> <span class="m">${esc(p.com)}</span></div>`).join('')}</div>`:''}`;
+};
+const vSched=()=>{
+  const A=D.actions.filter(a=>a.status==='pending').sort((a,b)=>a.start.localeCompare(b.start)),load={};
+  A.forEach(a=>a.alloc.forEach(x=>load[x.d]=(load[x.d]||0)+x.h));
+  return `<div class="hd"><div><h1>Task scheduler</h1><div class="m">Edit duration, postpone, or archive actions</div></div><button class="out" id="ab">Auto-balance</button></div>
+${A.length?A.map(a=>{const e=a.alloc[a.alloc.length-1],late=a.type==='by'&&e.d>a.target,s=D.sites.find(x=>x.id===a.site);
+return `<div class="card"><b>${esc(a.title)}</b><div class="m">${esc(s?s.name:'')} · ${a.type==='by'?'Finish by':'Start on'} ${fD(a.target)} · starts ${fD(a.start)}</div>${late?'<div class="m bad">Can’t finish by the due date within 5 h workdays</div>':''}
+<label class="m">Hours<input type="number" min="0.5" step="0.5" value="${a.hours}" data-dur="${a.id}"></label>
+<div class="r"><button class="out" data-ac="done:${a.id}">Complete</button><button class="out" data-ac="post:${a.id}">Postpone</button><button class="out" data-ac="arch:${a.id}">Archive</button></div></div>`}).join('')
++`<div class="card"><h2>Workload by date</h2>${Object.keys(load).sort().map(d=>`<div class="wl"><span>${dd(d).toLocaleDateString('en-GB',{weekday:'short',day:'2-digit',month:'2-digit'})}</span><i style="width:${Math.min(100,load[d]/CAP*100)}%" class="${load[d]>CAP?'over':''}"></i><span>${load[d]} h</span></div>`).join('')}</div>`:'<p class="m c">No pending follow-ups.</p>'}`;
+};
+const PAGES={note:vNote,plants:vPlants,pnew:vPNew,plant:vPlant,sites:vSites,dash:vDash,sched:vSched};
+const NAV=[['note','New Note'],['plants','Plants'],['sites','Sites'],['dash','Dashboard'],['sched','Scheduler']];
+function go(p){page=p;render();scrollTo(0,0)}
+function render(){
+  $('#v').innerHTML=PAGES[page]();
+  const on=page==='pnew'||page==='plant'?'plants':page;
+  $$('nav button').forEach(b=>b.classList.toggle('on',b.dataset.go===on));
+  if(page==='note'||page==='pnew'||page==='plants')startGPS();else stopGPS();
+  gui();if(page==='note')suggest();hydrate();
+}
+/* actions */
+async function saveNote(){
+  if(!can()||!pos)return;
+  const text=N.text.trim(),nm=N.name.trim(),h=+N.fh;
+  if(!text&&!pend.n.length)return toast('Write a note or add a photo or video');
+  if(N.site==='__new'&&!nm)return toast('Name the new site');
+  if(N.fa&&(!N.ft.trim()||!N.fd||!(h>0)))return toast('Add a title, a date and the hours for the follow-up');
+  let media=[];try{media=await upload('n')}catch(e){return toast('Upload failed – nothing was saved')}
+  let sid=N.site;
+  if(sid==='__new'){sid=uid();await put('sites',{id:sid,name:nm,lat:pos.lat,lon:pos.lon,acc:pos.acc,label:''})}
+  const id=uid();
+  await put('notes',{id,site:sid,text,lat:pos.lat,lon:pos.lon,acc:pos.acc,ts:new Date().toISOString(),media});
+  if(N.fa){const a={id:uid(),site:sid,note:id,plant:'',title:N.ft.trim(),type:N.fty,target:N.fd,hours:h,status:'pending'};await put('actions',withPlan(a,plan([a])))}
+  Object.assign(N,{site:'__new',name:'',text:'',fa:false,ft:'',fd:'',fh:'1'});pend.n=[];toast('Note saved');render();
+}
+async function savePlant(){
+  if(!can()||!pos)return;
+  if(!P.sp)return toast('Select a species from the list');
+  let media=[];try{media=await upload('p')}catch(e){return toast('Upload failed – nothing was saved')}
+  const ph=media.find(x=>x.t==='i'),ts=new Date().toISOString(),id=uid();
+  await put('plants',{id,sci:P.sp[0],com:P.sp[1],site:P.site,lat:pos.lat,lon:pos.lon,acc:pos.acc,photo:ph?{id:ph.id,u:ph.u}:null,ts});
+  if(media.length)await put('logs',{id:uid(),plant:id,text:'Initial observation',lat:pos.lat,lon:pos.lon,ts,media});
+  Object.assign(P,{sp:null,site:'',q:''});pend.p=[];toast('Plant saved');pid=id;go('plant');
+}
+async function addObs(){
+  const p=D.plants.find(x=>x.id===pid);if(!p||!can())return;
+  const text=O.text.trim();if(!text&&!pend.o.length)return toast('Write an observation or add a photo');
+  let media=[];try{media=await upload('o')}catch(e){return toast('Upload failed')}
+  const c=pos||last||p;
+  await put('logs',{id:uid(),plant:p.id,text:text||'Observation',lat:c.lat,lon:c.lon,ts:new Date().toISOString(),media});
+  const m=media.find(x=>x.t==='i');if(!p.photo&&m)await put('plants',{...p,photo:{id:m.id,u:m.u}});
+  O.text='';pend.o=[];render();
+}
+async function remove(v){
+  if(!can())return;const [k,id]=v.split(':');
+  if(k==='notes'){const n=D.notes.find(x=>x.id===id);dropMedia(n&&n.media);for(const a of D.actions.filter(x=>x.note===id))await del('actions',a.id);await del('notes',id)}
+  else if(k==='plants'){for(const l of D.logs.filter(x=>x.plant===id)){dropMedia(l.media);await del('logs',l.id)}await del('plants',id);page='plants'}
+  else{for(const n of D.notes.filter(x=>x.site===id)){dropMedia(n.media);await del('notes',n.id)}
+    for(const a of D.actions.filter(x=>x.site===id))await del('actions',a.id);
+    for(const p of D.plants.filter(x=>x.site===id))await put('plants',{...p,site:''});
+    await del('sites',id);cur=''}
+  render();
+}
+async function balance(){
+  if(!can())return;const A=D.actions.filter(a=>a.status==='pending');if(!A.length)return;
+  const o=plan(A);for(const a of A)await put('actions',withPlan(a,o));render();toast('Schedule balanced');
+}
+function importCsv(f){
+  if(!f||!can())return;
+  Papa.parse(f,{skipEmptyLines:true,complete:async r=>{
+    const R=r.data,h=(R[0]||[]).map(String);let a=h.findIndex(x=>/scientific|species|latin/i.test(x)),hd=a>-1;
+    if(!hd&&h.some(x=>/name|common/i.test(x))){hd=true;a=0}
+    if(!hd)a=0;
+    const c=hd?h.findIndex((x,i)=>i!==a&&/common|name|vernacular/i.test(x)):1,m=new Map();
+    R.slice(hd?1:0).forEach(x=>{const s=String(x[a]||'').trim();if(s&&!m.has(s.toLowerCase()))m.set(s.toLowerCase(),[s,c>-1?String(x[c]||'').trim():''])});
+    const L=[...m.values()].sort((x,y)=>x[0].localeCompare(y[0]));
+    if(!L.length)return toast('No species found in that file');
+    D.species=L;await saveSp();toast(L.length+' species imported');render();
+  }});
+}
+/* backup: ZIP with data.json, the media files and an index */
+async function saveBlob(name,blob){
+  const f=new File([blob],name,{type:blob.type});
+  try{if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f]});return}}catch(e){if(e.name==='AbortError')return}
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();
+}
+async function exportZip(){
+  toast('Preparing export…');
+  const z=new JSZip(),idx=[];
+  z.file('data.json',JSON.stringify({app:'fieldlog',v:1,exported:new Date().toISOString(),sites:D.sites,notes:D.notes,actions:D.actions,plants:D.plants,logs:D.logs,species:D.species}));
+  for(const m of [...D.notes,...D.logs].flatMap(r=>r.media||[])){
+    const b=await IDB.get('b_'+m.id);if(!b)continue;
+    const p='media/'+m.id+'.'+(b.type.split('/')[1]||'bin').replace('quicktime','mov').replace('jpeg','jpg');
+    z.file(p,b);idx.push({id:m.id,file:p,type:m.t==='v'?'video':'image'});
+  }
+  z.file('media-index.json',JSON.stringify(idx,null,1));
+  await saveBlob('fieldlog-'+ymd(new Date())+'.zip',await z.generateAsync({type:'blob',compression:'STORE'}));
+}
+async function importZip(f){
+  if(!f||!can())return;
+  const MT={jpg:'image/jpeg',png:'image/png',gif:'image/gif',webp:'image/webp',mp4:'video/mp4',mov:'video/quicktime',webm:'video/webm'};
+  try{
+    const z=await JSZip.loadAsync(f),j=JSON.parse(await z.file('data.json').async('string'));let n=0;
+    for(const k of KS){const have=new Set(D[k].map(x=>x.id));for(const r of j[k]||[])if(!have.has(r.id)){D[k].push(r);n++}await IDB.set('fl_'+k,D[k])}
+    if(!D.species.length&&(j.species||[]).length){D.species=j.species;await saveSp()}
+    for(const [p,e] of Object.entries(z.files)){
+      if(e.dir||!p.startsWith('media/'))continue;
+      const id=p.slice(6).replace(/\.[^.]+$/,''),ext=p.split('.').pop();
+      if(!(await IDB.get('b_'+id)))await IDB.set('b_'+id,new Blob([await e.async('arraybuffer')],{type:MT[ext]||''}));
+    }
+    toast(n+' records added');render();
+  }catch(e){toast('That file isn’t a FieldLog backup')}
+}
+/* events */
+const FM={nn:[N,'name'],nt:[N,'text'],ft:[N,'ft'],fd:[N,'fd'],fh:[N,'fh'],oq:[O,'text']};
+document.addEventListener('input',e=>{
+  const t=e.target,m=FM[t.id];if(m)m[0][m[1]]=t.value;
+  if(t.id==='nt')suggest();else if(t.id==='sq')spInput(t.value);else if(t.id==='sq2'){F.sq=t.value;$('#sg').innerHTML=sgrid()}
+});
+document.addEventListener('change',async e=>{
+  const t=e.target,i=t.id;
+  if(i==='ns'){N.site=t.value;$('#nn').hidden=t.value!=='__new'}
+  else if(i==='fa'){N.fa=t.checked;$('#fz').hidden=!t.checked}
+  else if(i==='fty')N.fty=t.value;
+  else if(i==='ps')P.site=t.value;
+  else if(i==='dsel'){cur=t.value;render()}
+  else if(i==='csv')importCsv(t.files[0]);
+  else if(i==='zip')importZip(t.files[0]);
+  else if(t.dataset.f){addFiles(t.dataset.f,t.files);t.value=''}
+  else if(t.dataset.dur){const a=D.actions.find(x=>x.id===t.dataset.dur),h=+t.value;if(!a||!(h>0)||!can())return;const b={...a,hours:h};await put('actions',withPlan(b,plan([b])));render()}
+});
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('button,[data-site],[data-pl]');if(!b)return;const d=b.dataset,i=b.id;
+  if(d.go)go(d.go);
+  else if(d.site){cur=d.site;go('dash')}
+  else if(d.pl){pid=d.pl;go('plant')}
+  else if(d.del){
+    if(armed!==d.del){armed=d.del;b.dataset.t=b.textContent;b.textContent='Tap again to confirm';clearTimeout(dt0);dt0=setTimeout(()=>{armed='';b.textContent=b.dataset.t},3000)}
+    else{armed='';clearTimeout(dt0);await remove(d.del)}
+  }
+  else if(d.sg){const t=$('#nt'),v=t.value,k=cutAt(v);t.value=N.text=v.slice(0,k)+v.slice(k).match(/^\s*/)[0]+d.sg;$('#sug').innerHTML='';t.focus()}
+  else if(d.sp){
+    const r=$('#sr');
+    if(d.sp==='x'){P.sp=null;P.q='';$('#sq').value='';r.innerHTML=''}
+    else{
+      let s=d.sp==='+'?null:D.species.find(x=>x[0]===d.sp);
+      if(!s){const n=P.q.trim();s=D.species.find(x=>nrm(x[0])===nrm(n));if(!s){s=[n,''];D.species.push(s);D.species.sort((x,y)=>x[0].localeCompare(y[0]));await saveSp()}}
+      P.sp=s;P.q=s[0];$('#sq').value=s[0];r.innerHTML=chip(s);
+    }
+  }
+  else if(d.rm){const [f,k]=d.rm.split(':');pend[f].splice(+k,1);$('#pv-'+f).innerHTML=prev(f)}
+  else if(d.dp){const [a,m]=d.dp.split(':'),p=D.plants.find(x=>x.id===a),x=D.logs.flatMap(l=>l.media||[]).find(y=>y.id===m);if(p&&x&&can()){await put('plants',{...p,photo:{id:x.id,u:x.u}});render();toast('Display photo set')}}
+  else if(d.ns){const n=D.notes.find(x=>x.id===d.ns);if(n&&can()){await put('notes',{...n,text:$('#en').value.trim()});editN='';render()}}
+  else if(d.ne!==undefined){editN=d.ne;render()}
+  else if(d.ac){
+    const [k,id]=d.ac.split(':'),a=D.actions.find(x=>x.id===id);if(!a||!can())return;
+    if(k==='post'){const b2={...a,target:nW(add(a.target,1))};await put('actions',withPlan(b2,plan([b2])))}
+    else await put('actions',{...a,status:k==='done'?'done':'archived'});
+    render();
+  }
+  else if(i==='sv')page==='note'?saveNote():savePlant();
+  else if(i==='mb')manual();
+  else if(i==='ob')addObs();
+  else if(i==='ab')balance();
+  else if(i==='ez')exportZip();
+});
+$('#nav').innerHTML=NAV.map(([p,l])=>`<button data-go="${p}">${l}</button>`).join('');
+render();load();if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();
+</script>
+</body>
+</html>
