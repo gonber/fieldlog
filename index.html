@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#1c7a5b"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="FieldLog"><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 
-<script src="jszip.min.js"></script><script src="idb-keyval.js"></script><script src="species.js"></script>
+<script src="jszip.min.js"></script><script src="idb-keyval.js"></script><script src="species.js"></script><script src="suncalc.js"></script><script src="astronomy.js"></script>
 <style>
 :root{--bg:#fff;--card:#fff;--ink:#0d1712;--mut:#5d7468;--line:#e2e8e4;--g:#1c7a5b;--gd:#a6cbbf;--soft:#f1f4f2;--bad:#b3392a;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 @media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1512;--card:#161d19;--ink:#e9efeb;--mut:#93a89c;--line:#27312c;--g:#3fae88;--gd:#2a5a49;--soft:#1c2520;--bad:#e58b7c;color-scheme:dark}}
@@ -62,7 +62,7 @@ textarea{resize:vertical}button{cursor:pointer}
 <nav id="nav"></nav>
 <p class="m" id="st">Loading…</p>
 <main id="v"></main>
-<p class="m" id="ft" style="text-align:center;margin:0 0 40px">FieldLog v4 · <button class="lnk" id="upd" style="padding:0">Check for updates</button></p>
+<p class="m" id="ft" style="text-align:center;margin:0 0 40px">FieldLog v6 · <button class="lnk" id="upd" style="padding:0">Check for updates</button><br>Weather and terrain data by <a href="https://open-meteo.com/" style="color:inherit">Open-Meteo.com</a> · Soil data by <a href="https://soilgrids.org/" style="color:inherit">ISRIC SoilGrids</a></p>
 <div id="lb" hidden><img id="lbi" alt=""></div>
 <div id="toast"></div>
 <script>
@@ -99,7 +99,7 @@ async function saveSp(){try{await IDB.set('fl_sp',D.extra)}catch(e){toast('Could
 async function load(){
   try{
     for(const k of KS)D[k]=(await IDB.get('fl_'+k))||[];
-    D.extra=(await IDB.get('fl_sp'))||[];D.species=mergeSp();ready=true;setSt('');
+    D.extra=(await IDB.get('fl_sp'))||[];D.species=mergeSp();G=(await IDB.get('fl_geo'))||{};ready=true;setSt('');setTimeout(enrich,1500);
   }catch(e){setSt('Storage is unavailable here – nothing will be saved')}
   render();
 }
@@ -122,9 +122,9 @@ function gui(){
   const b=$('#gst');if(!b)return;let t,s,sp='';
   if(pos&&pos.manual){t='Manual position';s=pos.lat.toFixed(5)+', '+pos.lon.toFixed(5)}
   else if(pos){t='Position ready';s='±'+pos.acc.toFixed(1)+' m · '+pos.lat.toFixed(5)+', '+pos.lon.toFixed(5)}
-  else if(gerr==='policy'){t='This view blocks location access';s='The page can’t ask for it here. Enter coordinates below.'}
-  else if(gerr==='denied'){t='Location access was denied';s='Allow precise location for this page, or enter coordinates below.'}
-  else if(gerr==='nogeo'){t='No location support here';s='Enter coordinates below.'}
+  else if(gerr==='policy'){t='This view blocks location access';s='The page can’t ask for it here.'}
+  else if(gerr==='denied'){t='Location access was denied';s='Allow precise location for this page, then reload.'}
+  else if(gerr==='nogeo'){t='No location support here';s='This browser can’t provide a position.'}
   else{sp='<i class="sp"></i>';t='Finding a 5 m position…';s=(lastAcc!=null?'Now ±'+Math.round(lastAcc)+' m. ':'')+'Allow precise location access to save this '+(page==='note'?'note':'plant')+'.'}
   b.innerHTML=`<div class="gps">${sp}<div><b>${t}</b><div class="m">${s}</div></div></div>`;
   const v=$('#sv');if(v)v.disabled=!pos;
@@ -142,14 +142,7 @@ function startGPS(){
   },{enableHighAccuracy:true,maximumAge:0,timeout:30000});
 }
 function stopGPS(){if(wid!==null&&navigator.geolocation){navigator.geolocation.clearWatch(wid)}wid=null}
-const mrow='<div class="r"><input id="mc" placeholder="Or enter coordinates: lat, lon" inputmode="text"><button class="out" id="mb">Use</button></div><div class="m bad" id="me"></div>';
-function manual(){
-  const e=$('#me'),m=$('#mc').value.match(/^\s*(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)\s*$/);
-  if(!m){e.textContent='Enter two numbers, like 41.12345, -8.12345';return}
-  const lat=+m[1],lon=+m[2];
-  if(Math.abs(lat)>90||Math.abs(lon)>180){e.textContent='Latitude must be −90 to 90 and longitude −180 to 180';return}
-  e.textContent='';pos={lat,lon,acc:null,manual:true};gui();
-}
+const mrow='';
 const dist=(a,b)=>{const r=x=>x*Math.PI/180,h=Math.sin(r(b.lat-a.lat)/2)**2+Math.cos(r(a.lat))*Math.cos(r(b.lat))*Math.sin(r(b.lon-a.lon)/2)**2;return 12742000*Math.asin(Math.sqrt(h))};
 /* media */
 const prev=f=>pend[f].map((x,i)=>`<span class="pv">${x.v?`<video class="th" src="${x.u}" muted></video>`:`<img class="th" src="${x.u}" alt="">`}<button class="x" data-rm="${f}:${i}">×</button></span>`).join('');
@@ -283,7 +276,7 @@ async function saveNote(){
   const id=uid();
   await put('notes',{id,site:sid,text,lat:pos.lat,lon:pos.lon,acc:pos.acc,ts:new Date().toISOString(),media});
   if(N.fa){const a={id:uid(),site:sid,note:id,plant:'',title:N.ft.trim(),type:N.fty,target:N.fd,hours:h,status:'pending'};await put('actions',withPlan(a,plan([a])))}
-  Object.assign(N,{site:'__new',name:'',text:'',fa:false,ft:'',fd:'',fh:'1'});pend.n=[];toast('Note saved');render();
+  Object.assign(N,{site:'__new',name:'',text:'',fa:false,ft:'',fd:'',fh:'1'});pend.n=[];toast('Note saved');render();enrich();
 }
 async function savePlant(){
   if(!can()||!pos)return;
@@ -292,7 +285,7 @@ async function savePlant(){
   const ph=media.find(x=>x.t==='i'),ts=new Date().toISOString(),id=uid();
   await put('plants',{id,sci:P.sp[0],com:P.sp[1],site:P.site,lat:pos.lat,lon:pos.lon,acc:pos.acc,photo:ph?{id:ph.id,u:ph.u}:null,ts});
   if(media.length)await put('logs',{id:uid(),plant:id,text:'Initial observation',lat:pos.lat,lon:pos.lon,ts,media});
-  Object.assign(P,{sp:null,site:'',q:''});pend.p=[];toast('Plant saved');pid=id;go('plant');
+  Object.assign(P,{sp:null,site:'',q:''});pend.p=[];toast('Plant saved');pid=id;go('plant');enrich();
 }
 async function addObs(){
   const p=D.plants.find(x=>x.id===pid);if(!p||!can())return;
@@ -301,7 +294,7 @@ async function addObs(){
   const c=pos||last||p;
   await put('logs',{id:uid(),plant:p.id,text:text||'Observation',lat:c.lat,lon:c.lon,ts:new Date().toISOString(),media});
   const m=media.find(x=>x.t==='i');if(!p.photo&&m)await put('plants',{...p,photo:{id:m.id,u:m.u}});
-  O.text='';pend.o=[];render();
+  O.text='';pend.o=[];render();enrich();
 }
 async function remove(v){
   if(!can())return;const [k,id]=v.split(':');
@@ -357,6 +350,76 @@ async function importZip(f){
     SI=null;toast(n+' records added');render();
   }catch(e){toast('That file isn’t a FieldLog backup')}
 }
+/* behind-the-scenes metadata: moon and sun computed on the phone, weather from Open-Meteo (no key) */
+const MN=['New moon','Waxing crescent','First quarter','Waxing gibbous','Full moon','Waning gibbous','Last quarter','Waning crescent'];
+function astro(ts,lat,lon){
+  const d=new Date(ts),m=SunCalc.getMoonIllumination(d),t=SunCalc.getTimes(d,lat,lon),p=SunCalc.getPosition(d,lat,lon),l=(t.sunset-t.sunrise)/36e5;
+  const o={mp:+m.phase.toFixed(3),mi:+m.fraction.toFixed(3),mn:MN[Math.round(m.phase*8)%8],day:isNaN(l)?null:+l.toFixed(2),el:+(p.altitude*180/Math.PI).toFixed(1)};
+  try{const ob=new Astronomy.Observer(lat,lon,0),q=x=>Astronomy.Equator(Astronomy.Body.Moon,x,ob,false,true),a=q(d),b=q(new Date(+d+6*36e5));
+    o.dec=+a.dec.toFixed(1);o.asc=b.dec>a.dec;o.cn=Astronomy.Constellation(a.ra,a.dec).symbol;o.md=Math.round(a.dist*149597870.7)}catch(e){}
+  return o;
+}
+const jget=async u=>{const r=await fetch(u);if(!r.ok)throw new Error(r.status);return r.json()};
+async function weather(ts,lat,lon){
+  const d=ts.slice(0,10),old=(Date.now()-new Date(ts))/864e5>85,B=old?'https://archive-api.open-meteo.com/v1/archive':'https://api.open-meteo.com/v1/forecast';
+  const [ST,SM]=old?['soil_temperature_0_to_7cm','soil_moisture_0_to_7cm']:['soil_temperature_6cm','soil_moisture_3_to_9cm'];
+  const q=`${B}?latitude=${lat.toFixed(2)}&longitude=${lon.toFixed(2)}&timezone=GMT`;
+  const [h,y]=await Promise.all([
+    jget(`${q}&start_date=${add(d,-1)}&end_date=${d}&hourly=temperature_2m,relative_humidity_2m,precipitation,cloud_cover,wind_speed_10m,shortwave_radiation,${ST},${SM}`),
+    jget(`${q}&start_date=${add(d,-60)}&end_date=${add(d,-1)}&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,et0_fao_evapotranspiration`)]);
+  const H=h.hourly,i=H.time.indexOf(ts.slice(0,13)+':00');if(i<23)throw new Error('hour');
+  const at=k=>H[k][i],w24=k=>H[k].slice(i-23,i+1).filter(x=>x!=null),Y=y.daily,n=Y.time.length;
+  const S=(a,f=1)=>+a.reduce((s,x)=>s+(x||0),0).toFixed(f),L=(k,m)=>Y[k].slice(Math.max(0,n-m));
+  let dry=0;for(let k=n-1;k>=0&&(Y.precipitation_sum[k]||0)<1;k--)dry++;
+  const gdd=b=>Math.round(Y.temperature_2m_max.reduce((s,x,k)=>{const m=Y.temperature_2m_min[k];return x==null||m==null?s:s+Math.max(0,(x+m)/2-b)},0));
+  const t24=w24('temperature_2m'),tn=L('temperature_2m_min',30).filter(x=>x!=null);
+  return {t:at('temperature_2m'),rh:at('relative_humidity_2m'),cc:at('cloud_cover'),ws:at('wind_speed_10m'),sr:at('shortwave_radiation'),st:at(ST),sm:at(SM),
+    r24:S(w24('precipitation')),tn24:Math.min(...t24),tx24:Math.max(...t24),
+    r7:S(L('precipitation_sum',7)),r30:S(L('precipitation_sum',30)),r60:S(Y.precipitation_sum),dry,
+    fr30:tn.filter(x=>x<=0).length,tn30:tn.length?Math.min(...tn):null,et7:S(L('et0_fao_evapotranspiration',7)),et30:S(L('et0_fao_evapotranspiration',30)),g5:gdd(5),g10:gdd(10)};
+}
+let G={},enriching=false;const fl={};
+const cell=(la,lo)=>la.toFixed(3)+','+lo.toFixed(3);
+async function cached(k,f){if(G[k]!==undefined)return G[k];const v=await f();G[k]=v;try{await IDB.set('fl_geo',G)}catch(e){}return v}
+async function terrain(la,lo){
+  la=+la.toFixed(3);lo=+lo.toFixed(3);
+  const dy=90/111320,dx=90/(111320*Math.cos(la*Math.PI/180)),A=[],O=[];
+  for(const i of [1,0,-1])for(const j of [-1,0,1]){A.push((la+i*dy).toFixed(5));O.push((lo+j*dx).toFixed(5))}
+  const [a,b,c,d,e,f,g,h,i]=(await jget(`https://api.open-meteo.com/v1/elevation?latitude=${A}&longitude=${O}`)).elevation;
+  const gx=((c+2*f+i)-(a+2*d+g))/720,gy=((a+2*b+c)-(g+2*h+i))/720,sl=Math.atan(Math.hypot(gx,gy))*180/Math.PI;
+  return {el:Math.round(e),sl:+sl.toFixed(1),as:sl<1?null:Math.round((Math.atan2(-gx,-gy)*180/Math.PI+360)%360)};
+}
+async function soil(la,lo){
+  la=+la.toFixed(3);lo=+lo.toFixed(3);
+  const P=['phh2o','clay','sand','silt','soc','bdod','cec','cfvo'],B='https://rest.isric.org/soilgrids/v2.0/';
+  const [p,c]=await Promise.all([jget(`${B}properties/query?lon=${lo}&lat=${la}&${P.map(x=>'property='+x).join('&')}&depth=5-15cm&value=mean`),jget(`${B}classification/query?lon=${lo}&lat=${la}&number_classes=1`)]);
+  const v={};for(const L of p.properties.layers)v[L.name]=L.depths[0].values.mean;
+  const f=(k,n)=>v[k]==null?null:+(v[k]/n).toFixed(1),w=c.wrb_class_probability;
+  return {wrb:c.wrb_class_name,wp:w&&w[0]?w[0][1]:null,ph:f('phh2o',10),clay:f('clay',10),sand:f('sand',10),silt:f('silt',10),soc:f('soc',10),bd:f('bdod',100),cec:f('cec',10),cf:f('cfvo',10)};
+}
+async function tempSeries(a,b,la,lo){
+  const cut=add(ymd(new Date()),-7),out=[],q=`latitude=${la.toFixed(2)}&longitude=${lo.toFixed(2)}&timezone=GMT&hourly=temperature_2m`;
+  if(a<=cut)out.push(...(await jget(`https://archive-api.open-meteo.com/v1/archive?${q}&start_date=${a}&end_date=${b<cut?b:cut}`)).hourly.temperature_2m);
+  if(b>cut)out.push(...(await jget(`https://api.open-meteo.com/v1/forecast?${q}&start_date=${a>cut?a:add(cut,1)}&end_date=${b}`)).hourly.temperature_2m);
+  return out;
+}
+async function chill(ts,la,lo){
+  const y=+ts.slice(0,4),mo=+ts.slice(5,7),s=(mo>=11?y:y-1)+'-11-01',e0=(mo>=11?y+1:y)+'-03-31',d=ts.slice(0,10),full=d>=e0;
+  const run=async()=>{const a=await tempSeries(s,full?e0:d,la,lo),u=full?a:a.slice(0,Math.floor((Date.parse(ts)-Date.parse(s+'T00:00:00Z'))/36e5)+1);
+    return {ch:u.filter(t=>t!=null&&t>0&&t<=7.2).length,cs:+s.slice(0,4),full}};
+  return full?cached('c:'+s.slice(0,4)+':'+cell(la,lo),run):run();
+}
+async function enrich(){
+  if(enriching||!ready)return;enriching=true;
+  try{for(const k of ['notes','logs'])for(const r of D[k].slice()){
+    if(r.lat==null)continue;
+    const env={...(r.env||{})};let ch=false;
+    if(!env.a||(env.a.asc===undefined&&window.Astronomy)){env.a=astro(r.ts,r.lat,r.lon);ch=true}
+    const need=(n,f)=>env[n]!==undefined||!navigator.onLine||Date.now()-(fl[n]||0)<6e5?0:f().then(v=>{env[n]=v;ch=true},()=>{fl[n]=Date.now()});
+    await Promise.all([need('w',()=>weather(r.ts,r.lat,r.lon)),need('t',()=>cached('t:'+cell(r.lat,r.lon),()=>terrain(r.lat,r.lon))),need('s',()=>cached('s:'+cell(r.lat,r.lon),()=>soil(r.lat,r.lon))),need('c',()=>chill(r.ts,r.lat,r.lon))]);
+    const cur=D[k].find(x=>x.id===r.id);if(ch&&cur)await put(k,{...cur,env:{...env,v:2}});
+  }}finally{enriching=false}
+}
 /* events */
 const FM={nn:[N,'name'],nt:[N,'text'],ft:[N,'ft'],fd:[N,'fd'],fh:[N,'fh'],oq:[O,'text']};
 document.addEventListener('input',e=>{
@@ -407,14 +470,13 @@ document.addEventListener('click',async e=>{
     render();
   }
   else if(i==='sv')page==='note'?saveNote():savePlant();
-  else if(i==='mb')manual();
   else if(i==='ob')addObs();
   else if(i==='ab')balance();
   else if(i==='ez')exportZip();
   else if(i==='upd')checkUpd();
 });
 $('#nav').innerHTML=NAV.map(([p,l])=>`<button data-go="${p}">${l}</button>`).join('');
-render();load();let reg=null;
+render();load();window.addEventListener('online',()=>enrich());let reg=null;
 if('serviceWorker' in navigator){
   const had=!!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js').then(r=>reg=r).catch(()=>{});
