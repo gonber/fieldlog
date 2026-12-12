@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>FieldLog</title>
+    <meta name="theme-color" content="#1c7a5b" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="FieldLog" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+
+    <script src="vendor/jszip.js"></script>
+    <script src="vendor/idb-keyval.js"></script>
+    <script src="species.js"></script>
+    <script src="vendor/suncalc.js"></script>
+    <script src="vendor/astronomy.js"></script>
+    <script src="vendor/marked.js"></script>
+    <script src="vendor/purify.js"></script>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="top">
+      <span class="logo">FIELD<b>LOG</b></span>
+    </div>
+    <nav id="nav"></nav>
+    <p class="m" id="st">Loading…</p>
+    <main id="v"></main>
+    <p class="m" id="ft" style="text-align: center; margin: 0 0 40px">
+      FieldLog v8 ·
+      <button class="lnk" id="upd" style="padding: 0">Check for updates</button
+      ><br />Weather and terrain data by
+      <a href="https://open-meteo.com/" style="color: inherit"
+        >Open-Meteo.com</a
+      >
+      · Soil data by
+      <a href="https://soilgrids.org/" style="color: inherit"
+        >ISRIC SoilGrids</a
+      >
+    </p>
+    <div id="lb" hidden><img id="lbi" alt="" /></div>
+    <div id="toast"></div>
+    <script src="app.js"></script>
+  </body>
+</html>
