@@ -2,6 +2,11 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' https://api.open-meteo.com https://archive-api.open-meteo.com https://rest.isric.org https://api.anthropic.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <link rel="stylesheet" href="vendor/leaflet.css" />
     <title>FieldLog</title>
     <meta name="theme-color" content="#1c7a5b" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -15,7 +20,9 @@
     />
 
     <script src="vendor/jszip.js"></script>
+    <script src="vendor/dexie.js"></script>
     <script src="vendor/idb-keyval.js"></script>
+    <script src="vendor/leaflet.js"></script>
     <script src="species.js"></script>
     <script src="vendor/suncalc.js"></script>
     <script src="vendor/astronomy.js"></script>
@@ -31,7 +38,7 @@
     <p class="m" id="st">Loading…</p>
     <main id="v"></main>
     <p class="m" id="ft" style="text-align: center; margin: 0 0 40px">
-      FieldLog v8 ·
+      FieldLog v9 ·
       <button class="lnk" id="upd" style="padding: 0">Check for updates</button
       ><br />Weather and terrain data by
       <a href="https://open-meteo.com/" style="color: inherit"
@@ -42,6 +49,18 @@
         >ISRIC SoilGrids</a
       >
     </p>
+    <div id="cam" hidden>
+      <video id="cv" playsinline muted autoplay></video><img id="cg" alt="" />
+      <div id="ci"></div>
+      <div class="cc">
+        <input id="co" type="range" min="0" max="100" value="40" /><button
+          class="pri"
+          id="cs"
+        >
+          Capture</button
+        ><button class="out" id="cx">Close</button>
+      </div>
+    </div>
     <div id="lb" hidden><img id="lbi" alt="" /></div>
     <div id="toast"></div>
     <script src="app.js"></script>

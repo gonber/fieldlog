@@ -35,11 +35,18 @@ const N = { site: "", text: "", fa: false, ft: "", fty: "by", fd: "", fh: "" },
   F = { sq: "" },
   PG = { n: 20, l: 20, s: 60 },
   S1 = { name: "" },
-  AI = { key: "", msgs: [], log: [], busy: false },
+  AI = {
+    key: "",
+    enc: null,
+    legacy: false,
+    use: { m: "", in: 0, out: 0 },
+    msgs: [],
+    log: [],
+    busy: false,
+  },
+  DG = { log: [], ok: {} },
   GL = { t: null, s: null, ref: null };
-let db = null,
-  base = "",
-  ready = false,
+let ready = false,
   svc = { assets: true },
   page = "note",
   cur = "",
@@ -91,16 +98,37 @@ const nW = (s) => {
   };
 const fD = (s) => dd(s).toLocaleDateString("en-GB"),
   fT = (t) => new Date(t).toLocaleString("en-GB");
-/* storage: IndexedDB through idb-keyval; photos and videos are kept as blobs */
-const IDB = idbKeyval,
-  urls = new Map();
+/* storage: Dexie (IndexedDB), one row per record. Photos and videos are blobs. Deleted items go to a bin first. */
+const db = new Dexie("fieldlog");
+db.version(1).stores({
+  sites: "id,ts",
+  notes: "id,site,ts",
+  actions: "id,site,note,status,start",
+  plants: "id,site,sci",
+  logs: "id,plant,site,ts",
+  blobs: "id",
+  kv: "k",
+  trash: "++tid,kind,at",
+});
+const BL = (k) => k[1] === "_" && (k[0] === "b" || k[0] === "t");
+const IDB = {
+  get: async (k) => {
+    const r = await (BL(k) ? db.blobs.get(k) : db.kv.get(k));
+    return r && r.v;
+  },
+  set: (k, v) => (BL(k) ? db.blobs.put({ id: k, v }) : db.kv.put({ k, v })),
+  del: (k) => (BL(k) ? db.blobs.delete(k) : db.kv.delete(k)),
+};
+const urls = new Map(),
+  TRASH_DAYS = 30;
 async function put(k, o) {
   const i = D[k].findIndex((x) => x.id === o.id);
   i < 0 ? D[k].push(o) : (D[k][i] = o);
   if (k === "notes") SI = null;
   try {
-    await IDB.set("fl_" + k, D[k]);
+    await db[k].put(o);
   } catch (e) {
+    dlog("storage", e);
     toast("Could not save");
   }
 }
@@ -108,10 +136,58 @@ async function del(k, id) {
   D[k] = D[k].filter((x) => x.id !== id);
   if (k === "notes") SI = null;
   try {
-    await IDB.set("fl_" + k, D[k]);
+    await db[k].delete(id);
   } catch (e) {
+    dlog("storage", e);
     toast("Could not delete");
   }
+}
+async function migrate() {
+  // one-time copy from the earlier idb-keyval store; the old copy is kept until you delete it on the Data screen
+  if (await IDB.get("migrated")) return;
+  const L = window.idbKeyval;
+  if (L) {
+    const ks = await L.keys();
+    if (ks.length) {
+      for (const k of KS) await db[k].bulkPut((await L.get("fl_" + k)) || []);
+      for (const k of ["fl_sp", "fl_geo", "fl_global", "fl_key"])
+        if (ks.includes(k)) await IDB.set(k, await L.get(k));
+      for (const k of ks)
+        if (typeof k === "string" && BL(k)) await IDB.set(k, await L.get(k));
+    }
+  }
+  await IDB.set("migrated", 1);
+}
+async function trash(kind, rec, children = [], links = {}) {
+  await db.trash.add({
+    kind,
+    at: new Date().toISOString(),
+    rec,
+    children,
+    links,
+  });
+}
+async function purge(f) {
+  for (const t of await db.trash.toArray())
+    if (f(t)) {
+      dropMedia(t.rec.media);
+      (t.children || []).forEach((c) => dropMedia(c.rec.media));
+      await db.trash.delete(t.tid);
+    }
+}
+async function restore(tid) {
+  const t = await db.trash.get(tid);
+  if (!t) return;
+  await put(t.kind, t.rec);
+  for (const c of t.children || []) await put(c.k, c.rec);
+  for (const [k, ids] of Object.entries(t.links || {}))
+    for (const id of ids) {
+      const r = D[k].find((x) => x.id === id);
+      if (r && !r.site) await put(k, { ...r, site: t.rec.id });
+    }
+  await db.trash.delete(tid);
+  render();
+  toast("Restored");
 }
 const mergeSp = () => {
   const m = new Map();
@@ -130,16 +206,25 @@ async function saveSp() {
 }
 async function load() {
   try {
-    for (const k of KS) D[k] = (await IDB.get("fl_" + k)) || [];
+    await migrate();
+    for (const k of KS) D[k] = await db[k].toArray();
     D.extra = (await IDB.get("fl_sp")) || [];
     D.species = mergeSp();
     G = (await IDB.get("fl_geo")) || {};
     Object.assign(GL, (await IDB.get("fl_global")) || {});
-    AI.key = (await IDB.get("fl_key")) || "";
+    const ek = await IDB.get("fl_key");
+    if (typeof ek === "string") {
+      AI.key = ek;
+      AI.legacy = true;
+    } else AI.enc = ek || null;
+    AI.use = (await IDB.get("fl_use")) || { m: "", in: 0, out: 0 };
+    Object.assign(DG, (await IDB.get("fl_diag")) || {});
     ready = true;
     setSt("");
     setTimeout(enrich, 1500);
+    purge((t) => Date.now() - new Date(t.at) > TRASH_DAYS * 864e5);
   } catch (e) {
+    dlog("storage", e);
     setSt("Storage is unavailable here – nothing will be saved");
   }
   render();
@@ -191,18 +276,52 @@ async function openLb(id) {
   $("#lbi").src = u;
   $("#lb").hidden = false;
 }
-/* position: GPS until 5 m, or validated typed coordinates */
+/* position: average the fixes of the last 20 s; 5 m or better is a good fix, after 60 s the best fix is accepted as low accuracy */
+const FIXW = 20000,
+  LOWAT = 60000;
+let fixes = [],
+  best = null,
+  t0 = 0,
+  tick = null;
+function gps5() {
+  const now = Date.now();
+  fixes = fixes.filter((f) => now - f.t <= FIXW);
+  if (!fixes.length) return null;
+  let w = 0,
+    la = 0,
+    lo = 0,
+    ac = 1e9;
+  for (const f of fixes) {
+    const k = 1 / Math.max(f.acc, 1) ** 2;
+    w += k;
+    la += k * f.lat;
+    lo += k * f.lon;
+    ac = Math.min(ac, f.acc);
+  }
+  return { lat: la / w, lon: lo / w, acc: ac };
+}
+function settle() {
+  const a = gps5();
+  if (pos && a && dist(pos, a) > 15 && a.acc > 5) {
+    pos = null;
+    best = null;
+    t0 = Date.now();
+  }
+  if (a && a.acc <= 5) pos = { lat: a.lat, lon: a.lon, acc: a.acc, low: false };
+  else if (!pos && best && Date.now() - t0 >= LOWAT)
+    pos = { ...best, low: true };
+  else if (pos && pos.low && best && best.acc < pos.acc)
+    pos = { ...best, low: true };
+}
 function gui() {
   const b = $("#gst");
   if (!b) return;
   let t,
     s,
     sp = "";
-  if (pos && pos.manual) {
-    t = "Manual position";
-    s = pos.lat.toFixed(5) + ", " + pos.lon.toFixed(5);
-  } else if (pos) {
-    t = "Position ready";
+  const what = page === "note" ? "note" : page === "snew" ? "site" : "plant";
+  if (pos) {
+    t = pos.low ? "Position ready (low accuracy)" : "Position ready";
     s =
       "±" +
       pos.acc.toFixed(1) +
@@ -221,12 +340,14 @@ function gui() {
     s = "This browser can’t provide a position.";
   } else {
     sp = '<i class="sp"></i>';
-    t = "Finding a 5 m position…";
+    t = "Averaging GPS fixes…";
     s =
-      (lastAcc != null ? "Now ±" + Math.round(lastAcc) + " m. " : "") +
-      "Allow precise location access to save this " +
-      (page === "note" ? "note" : page === "snew" ? "site" : "plant") +
-      ".";
+      (best ? "Best ±" + Math.round(best.acc) + " m, aiming for 5 m. " : "") +
+      "Saving this " +
+      what +
+      " unlocks in " +
+      Math.max(0, Math.ceil((LOWAT - (Date.now() - t0)) / 1000)) +
+      " s with the best fix.";
   }
   b.innerHTML = `<div class="gps">${sp}<div><b>${t}</b><div class="m">${s}</div></div></div>`;
   const v = $("#sv");
@@ -238,6 +359,10 @@ function startGPS() {
     gerr = "nogeo";
     return gui();
   }
+  t0 = Date.now();
+  fixes = [];
+  best = null;
+  pos = null;
   wid = navigator.geolocation.watchPosition(
     (p) => {
       const c = p.coords,
@@ -245,9 +370,17 @@ function startGPS() {
       gerr = "";
       lastAcc = c.accuracy;
       last = { lat: c.latitude, lon: c.longitude };
-      if (c.accuracy <= 5 && (!pos || pos.manual || c.accuracy <= pos.acc))
-        pos = { lat: c.latitude, lon: c.longitude, acc: c.accuracy };
-      if ((page === "plants" || page === "sites") && !had) render();
+      fixes.push({
+        t: Date.now(),
+        lat: c.latitude,
+        lon: c.longitude,
+        acc: c.accuracy,
+      });
+      if (!best || c.accuracy < best.acc)
+        best = { lat: c.latitude, lon: c.longitude, acc: c.accuracy };
+      settle();
+      if ((page === "plants" || page === "sites" || page === "map") && !had)
+        render();
       else gui();
     },
     (e) => {
@@ -259,16 +392,21 @@ function startGPS() {
             : "denied";
         stopGPS();
       }
+      dlog("location", e);
       gui();
     },
     { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 },
   );
+  tick = setInterval(() => {
+    settle();
+    gui();
+  }, 1000);
 }
 function stopGPS() {
-  if (wid !== null && navigator.geolocation) {
+  if (wid !== null && navigator.geolocation)
     navigator.geolocation.clearWatch(wid);
-  }
   wid = null;
+  clearInterval(tick);
 }
 const mrow = "";
 const dist = (a, b) => {
@@ -494,7 +632,7 @@ const vPlant = () => {
       )
       .join("") || '<p class="m">No observations yet.</p>'
   }${L.length > PG.l ? `<button class="out" data-more="l">Show more (${L.length - PG.l} more)</button>` : ""}
-<h2>Add observation</h2><textarea id="oq" rows="3" placeholder="What changed?">${esc(O.text)}</textarea>${picker("o")}<button class="pri" id="ob">Add observation</button>
+<h2>Add observation</h2><textarea id="oq" rows="3" placeholder="What changed?">${esc(O.text)}</textarea>${picker("o")}<button class="out" id="pp">Photo point: overlay the last photo</button><button class="pri" id="ob">Add observation</button>
 <button class="del" data-del="plants:${p.id}">Delete plant</button></div>`;
 };
 const siteDist = () => {
@@ -575,7 +713,7 @@ const vSite = () => {
       )
       .join("") || '<p class="m">No observations yet.</p>'
   }${L.length > PG.l ? `<button class="out" data-more="l">Show more (${L.length - PG.l} more)</button>` : ""}
-<h2>Add observation</h2><textarea id="oq" rows="3" placeholder="What changed?">${esc(O.text)}</textarea>${picker("o")}<button class="pri" id="ob">Add observation</button></div>
+<h2>Add observation</h2><textarea id="oq" rows="3" placeholder="What changed?">${esc(O.text)}</textarea>${picker("o")}<button class="out" id="pp">Photo point: overlay the last photo</button><button class="pri" id="ob">Add observation</button></div>
 <div class="card narrow"><h2>Notes (${NS.length})</h2>${NS.slice(0, PG.n).map(noteCard).join("") || '<p class="m">No notes yet.</p>'}${NS.length > PG.n ? `<button class="out" data-more="n">Show more (${NS.length - PG.n} more)</button>` : ""}</div>
 ${A.length ? `<div class="card narrow"><h2>Pending tasks (${A.length})</h2>${A.map((a) => `<div class="note"><b>${esc(a.title)}</b><div class="m">${a.type === "by" ? "Finish by" : "Start on"} ${fD(a.target)} · ${a.hours} h · starts ${fD(a.start)}</div></div>`).join("")}</div>` : ""}
 ${PL.length ? `<div class="card narrow"><h2>Plants (${PL.length})</h2>${PL.map((p) => `<div class="note" data-pl="${p.id}" style="cursor:pointer"><i>${esc(p.sci)}</i> <span class="m">${esc(p.com)}</span></div>`).join("")}</div>` : ""}
@@ -586,7 +724,7 @@ const vData = () =>
     .map(([k, c]) => `<option value="${k}">${k} · ${c} media</option>`)
     .join(
       "",
-    )}<option value="data">Everything, no media</option></select><button class="out" id="ez">Export ZIP</button><h2>Restore</h2><p class="m">Choose a ZIP exported from FieldLog. Records already here are kept and missing ones are added.</p><input id="zip" type="file" accept=".zip,application/zip"></div>`;
+    )}<option value="data">Everything, no media</option></select><button class="out" id="ez">Export ZIP</button><h2>Restore</h2><p class="m">Choose a ZIP exported from FieldLog. Records already here are kept and missing ones are added.</p><input id="zip" type="file" accept=".zip,application/zip"></div><div class="card narrow"><h2>Recently deleted</h2><div id="bin"></div></div><div class="card narrow"><h2>Diagnostics</h2><div id="dg"></div></div>`;
 async function saveSite() {
   if (!can() || !pos) return;
   const nm = S1.name.trim();
@@ -606,6 +744,7 @@ async function saveSite() {
     lat: pos.lat,
     lon: pos.lon,
     acc: pos.acc,
+    ...(pos.low ? { low_accuracy: true } : {}),
     label: "",
     photo: ph ? { id: ph.id, u: ph.u } : null,
     ts,
@@ -666,34 +805,41 @@ async function remove(v) {
   if (!can()) return;
   const [k, id] = v.split(":");
   if (k === "notes") {
-    const n = D.notes.find((x) => x.id === id);
-    dropMedia(n && n.media);
-    for (const a of D.actions.filter((x) => x.note === id))
-      await del("actions", a.id);
+    const n = D.notes.find((x) => x.id === id),
+      ch = D.actions
+        .filter((x) => x.note === id)
+        .map((a) => ({ k: "actions", rec: a }));
+    await trash("notes", n, ch);
+    for (const c of ch) await del("actions", c.rec.id);
     await del("notes", id);
   } else if (k === "plants") {
-    for (const l of D.logs.filter((x) => x.plant === id)) {
-      dropMedia(l.media);
-      await del("logs", l.id);
-    }
+    const p = D.plants.find((x) => x.id === id),
+      ch = D.logs
+        .filter((x) => x.plant === id)
+        .map((l) => ({ k: "logs", rec: l }));
+    await trash("plants", p, ch);
+    for (const c of ch) await del("logs", c.rec.id);
     await del("plants", id);
     page = "plants";
   } else {
-    for (const l of D.logs.filter((x) => x.site === id)) {
-      dropMedia(l.media);
-      await del("logs", l.id);
-    }
-    for (const n of D.notes.filter((x) => x.site === id))
-      await put("notes", { ...n, site: "" });
-    for (const a of D.actions.filter((x) => x.site === id))
-      await put("actions", { ...a, site: "" });
-    for (const p of D.plants.filter((x) => x.site === id))
-      await put("plants", { ...p, site: "" });
+    const s = D.sites.find((x) => x.id === id),
+      ch = D.logs
+        .filter((x) => x.site === id)
+        .map((l) => ({ k: "logs", rec: l })),
+      links = {};
+    for (const kk of ["notes", "actions", "plants"])
+      links[kk] = D[kk].filter((x) => x.site === id).map((x) => x.id);
+    await trash("sites", s, ch, links);
+    for (const c of ch) await del("logs", c.rec.id);
+    for (const [kk, ids] of Object.entries(links))
+      for (const i of ids)
+        await put(kk, { ...D[kk].find((x) => x.id === i), site: "" });
     await del("sites", id);
     page = "sites";
     cur = "";
   }
   render();
+  toast("Moved to Recently deleted");
 }
 /* Analysis: the browser talks to the Anthropic Messages API directly with the user's own key */
 const md = (t) =>
@@ -710,11 +856,20 @@ const chatH = () =>
           : `<div class="card">${md(m.t)}</div>`,
     )
     .join("") + (AI.busy ? '<p class="m c">Thinking…</p>' : "");
-const vAnalysis =
-  () => `<div class="hd"><div><h1>Analysis</h1><div class="m">Ask questions about all your sites, notes, plants, tasks, environment data and photos</div></div><button class="out" id="an">New chat</button></div>
-${AI.key ? "" : `<div class="card narrow"><h2>Anthropic API key</h2><p class="m">Analysis calls the Anthropic API directly from this phone and you pay per use. The key is stored only on this device.</p><input id="ak" type="password" placeholder="sk-ant-…" autocomplete="off"><button class="out" id="aks">Save key</button></div>`}
+const vAnalysis = () => {
+  const lock = !AI.key && AI.enc,
+    fresh = !AI.key && !AI.enc,
+    u = AI.use,
+    mo = new Date().toISOString().slice(0, 7),
+    pw =
+      '<input id="ap" type="password" placeholder="Passphrase (8+ characters)" autocomplete="off">';
+  return `<div class="hd"><div><h1>Analysis</h1><div class="m">Ask questions about all your sites, notes, plants, tasks, environment data and photos</div></div><button class="out" id="an">New chat</button></div>
+${fresh ? `<div class="card narrow"><h2>Anthropic API key</h2><p class="m">Analysis calls the Anthropic API directly from this phone and you pay per use. The key is stored encrypted on this device and unlocked with your passphrase.</p><input id="ak" type="password" placeholder="sk-ant-…" autocomplete="off">${pw}<button class="out" id="aks">Save key</button></div>` : ""}
+${lock ? `<div class="card narrow"><h2>Unlock your key</h2><input id="ap" type="password" placeholder="Passphrase" autocomplete="off"><button class="out" id="akl">Unlock</button><button class="del" id="akc">Remove key</button></div>` : ""}
+${AI.legacy && AI.key ? `<div class="card narrow"><h2>Protect your key</h2><p class="m">Your key is stored unprotected. Encrypt it with a passphrase.</p>${pw}<button class="out" id="akp">Encrypt key</button></div>` : ""}
 <div id="chat">${chatH()}</div>
-<div class="card narrow"><textarea id="aq" rows="3" placeholder="Ask about patterns, for example: which plants struggle after dry spells?"></textarea><button class="pri" id="as"${AI.busy ? " disabled" : ""}>Ask</button>${AI.key ? '<button class="del" id="akc">Remove API key</button>' : ""}</div>`;
+<div class="card narrow"><textarea id="aq" rows="3" placeholder="Ask about patterns, for example: which plants struggle after dry spells?"></textarea><button class="pri" id="as"${AI.busy ? " disabled" : ""}>Ask</button><p class="m">Tokens this month: ${u.m === mo ? u.in : 0} of ${CAPT.in} in, ${u.m === mo ? u.out : 0} of ${CAPT.out} out (local safety cap)</p>${AI.key ? '<button class="out" id="akq">Lock key</button> <button class="del" id="akc">Remove key</button>' : ""}</div>`;
+};
 const SYS = `You analyse field records from FieldLog, a field notebook for a small regenerative agroforestry plot. The first user message starts with <data>: all sites, notes, plant observations, plants and follow-up actions as JSON. Each note and observation has an "environment" block (astronomy, weather, chill, and terrain or soil overrides) added automatically; terrain and soil values are in global_environment unless a record overrides them. Records reference photos and videos by media id. Call view_photos with up to 8 ids to look at photos (videos cannot be viewed). Answer in the language of the question. Cite dates, sites and plants. Say plainly when the data is too thin to support a pattern, and keep observations separate from guesses.`;
 const TOOLS = [
   {
@@ -803,7 +958,11 @@ const paint = () => {
 async function ask() {
   const q = ($("#aq").value || "").trim();
   if (!q || AI.busy) return;
-  if (!AI.key) return toast("Save your API key first");
+  if (!AI.key) return toast("Unlock or save your API key first");
+  const mo = new Date().toISOString().slice(0, 7);
+  if (AI.use.m !== mo) AI.use = { m: mo, in: 0, out: 0 };
+  if (AI.use.in >= CAPT.in || AI.use.out >= CAPT.out)
+    return toast("Monthly token cap reached");
   AI.busy = true;
   AI.log.push({ r: "u", t: q });
   $("#aq").value = "";
@@ -843,6 +1002,13 @@ async function ask() {
       });
       const j = await r.json();
       if (!r.ok) throw new Error((j.error && j.error.message) || r.status);
+      const us = j.usage || {};
+      AI.use.in +=
+        (us.input_tokens || 0) +
+        (us.cache_creation_input_tokens || 0) +
+        (us.cache_read_input_tokens || 0);
+      AI.use.out += us.output_tokens || 0;
+      IDB.set("fl_use", AI.use);
       AI.msgs.push({ role: "assistant", content: j.content });
       const t = j.content
           .filter((c) => c.type === "text")
@@ -859,11 +1025,14 @@ async function ask() {
     }
   } catch (e) {
     AI.msgs = [];
+    dlog("api.anthropic.com", e);
     AI.log.push({ r: "e", t: "Error: " + e.message });
   }
   AI.busy = false;
   paint();
 }
+const vMap = () =>
+  `<div class="hd"><div><h1>Map</h1><div class="m">Sites (dark), plants (green) and you (blue), drawn from saved positions</div></div></div><div id="map" style="height:70vh;border-radius:16px;border:1px solid var(--line);background:var(--soft)"></div>`;
 const vSched = () => {
   const A = D.actions
       .filter((a) => a.status === "pending")
@@ -901,6 +1070,7 @@ const PAGES = {
   sites: vSites,
   snew: vSNew,
   site: vSite,
+  map: vMap,
   sched: vSched,
   analysis: vAnalysis,
   data: vData,
@@ -909,6 +1079,7 @@ const NAV = [
   ["note", "New Note"],
   ["plants", "Plants"],
   ["sites", "Sites"],
+  ["map", "Map"],
   ["sched", "Scheduler"],
   ["analysis", "Analysis"],
   ["data", "Data"],
@@ -928,11 +1099,17 @@ function render() {
   $$("nav button").forEach((b) =>
     b.classList.toggle("on", b.dataset.go === on),
   );
-  if (["note", "pnew", "plants", "snew", "sites"].includes(page)) startGPS();
+  if (["note", "pnew", "plants", "snew", "sites", "map"].includes(page))
+    startGPS();
   else stopGPS();
   gui();
   if (page === "note") suggest();
   hydrate();
+  if (page === "map") initMap();
+  if (page === "data") {
+    binPaint();
+    diagPaint();
+  }
 }
 /* actions */
 async function saveNote() {
@@ -958,6 +1135,7 @@ async function saveNote() {
     lat: pos.lat,
     lon: pos.lon,
     acc: pos.acc,
+    ...(pos.low ? { low_accuracy: true } : {}),
     ts: new Date().toISOString(),
     media,
   });
@@ -1001,6 +1179,7 @@ async function savePlant() {
     lat: pos.lat,
     lon: pos.lon,
     acc: pos.acc,
+    ...(pos.low ? { low_accuracy: true } : {}),
     photo: ph ? { id: ph.id, u: ph.u } : null,
     ts,
   });
@@ -1170,7 +1349,7 @@ async function importZip(f) {
           D[k].push(imp(r));
           n++;
         }
-      await IDB.set("fl_" + k, D[k]);
+      await db[k].bulkPut(D[k]);
     }
     for (const s of j.species || [])
       if (!D.species.some((x) => nrm(x[0]) === nrm(s[0]))) D.extra.push(s);
@@ -1230,9 +1409,17 @@ function astro(ts, lat, lon) {
   return o;
 }
 const jget = async (u) => {
-  const r = await fetch(u);
-  if (!r.ok) throw new Error(r.status);
-  return r.json();
+  const h = new URL(u).hostname;
+  try {
+    const r = await fetch(u);
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const j = await r.json();
+    DG.ok[h] = new Date().toISOString();
+    return j;
+  } catch (e) {
+    dlog(h, e);
+    throw e;
+  }
 };
 async function weather(ts, lat, lon) {
   const d = ts.slice(0, 10),
@@ -1613,6 +1800,286 @@ soil: ISRIC SoilGrids at 250 m, 5-15 cm layer.
 terrain and soil do not change over time or across a hectare, so they are stored once in global_environment; a record has a terrain or soil block only for values that differ from it.
 A missing block means that lookup has not succeeded yet.
 `;
+/* diagnostics and recently deleted */
+function dlog(api, e) {
+  DG.log.unshift({
+    t: new Date().toISOString(),
+    api,
+    msg: String((e && e.message) || e),
+  });
+  DG.log = DG.log.slice(0, 25);
+  IDB.set("fl_diag", DG).catch(() => {});
+}
+async function diagPaint() {
+  const el = $("#dg");
+  if (!el) return;
+  const est =
+      navigator.storage && navigator.storage.estimate
+        ? await navigator.storage.estimate()
+        : {},
+    per =
+      navigator.storage && navigator.storage.persisted
+        ? await navigator.storage.persisted()
+        : false,
+    mb = (x) => (x == null ? "?" : (x / 1048576).toFixed(1) + " MB");
+  const pe = (n) =>
+      [...D.notes, ...D.logs].filter(
+        (r) => r.lat != null && (!r.env || r.env[n] === undefined),
+      ).length,
+    nb = await db.blobs.count(),
+    nt = await db.trash.count();
+  let leg = 0;
+  try {
+    leg = window.idbKeyval ? (await idbKeyval.keys()).length : 0;
+  } catch (e) {}
+  const API = {
+    "api.open-meteo.com": "Weather and terrain (Open-Meteo)",
+    "archive-api.open-meteo.com": "Weather archive (Open-Meteo)",
+    "rest.isric.org": "Soil (SoilGrids)",
+    "api.anthropic.com": "Analysis (Anthropic)",
+  };
+  if (!$("#dg")) return;
+  el.innerHTML = `<p class="m">Storage ${mb(est.usage)} of ${mb(est.quota)} · kept from eviction: ${per ? "yes" : "no"}<br>${D.sites.length} sites · ${D.plants.length} plants · ${D.notes.length} notes · ${D.logs.length} observations · ${D.actions.length} actions · ${nb} media files · ${nt} in the bin</p>
+<p class="m">Lookups still pending: weather ${pe("w")} · terrain ${pe("t")} · soil ${pe("s")} · chill ${pe("c")}</p>${Object.entries(
+    API,
+  )
+    .map(
+      ([h, n]) =>
+        `<div class="m">${n}: ${DG.ok[h] ? "last OK " + fT(DG.ok[h]) : "no success yet"}</div>`,
+    )
+    .join("")}
+<h2>Last errors</h2>${DG.log.length ? DG.log.map((l) => `<div class="m"><b>${fT(l.t)}</b> ${esc(l.api)}: ${esc(l.msg)}</div>`).join("") : '<p class="m">None.</p>'}
+<button class="out" id="dgt">Test lookups here</button><div id="dgr" class="m"></div>${leg ? `<button class="out" id="lgc">Delete old storage copy (${leg} items)</button>` : ""}`;
+}
+async function testApis() {
+  const c = pos || last || { lat: 41.8, lon: -8.77 },
+    r = $("#dgr");
+  r.textContent = "Testing…";
+  const out = [];
+  const T = [
+    [
+      "Weather",
+      `https://api.open-meteo.com/v1/forecast?latitude=${c.lat.toFixed(2)}&longitude=${c.lon.toFixed(2)}&current=temperature_2m`,
+    ],
+    [
+      "Terrain",
+      `https://api.open-meteo.com/v1/elevation?latitude=${c.lat.toFixed(3)}&longitude=${c.lon.toFixed(3)}`,
+    ],
+    [
+      "Soil (SoilGrids)",
+      `https://rest.isric.org/soilgrids/v2.0/classification/query?lon=${c.lon.toFixed(3)}&lat=${c.lat.toFixed(3)}&number_classes=1`,
+    ],
+  ];
+  for (const [n, u] of T) {
+    const a = performance.now();
+    try {
+      await jget(u);
+      out.push(n + ": OK (" + Math.round(performance.now() - a) + " ms)");
+    } catch (e) {
+      out.push(
+        n +
+          ": failed – " +
+          e.message +
+          (e instanceof TypeError
+            ? " (offline, or the server does not allow web pages)"
+            : ""),
+      );
+    }
+  }
+  r.innerHTML = out.map(esc).join("<br>");
+}
+async function binPaint() {
+  const b = $("#bin");
+  if (!b) return;
+  const T = (await db.trash.toArray()).sort((a, c) => c.at.localeCompare(a.at));
+  if (!$("#bin")) return;
+  b.innerHTML = T.length
+    ? T.map(
+        (t) =>
+          `<div class="note"><b>${t.kind === "sites" ? "Site" : t.kind === "plants" ? "Plant" : "Note"}: ${esc(t.rec.name || t.rec.sci || (t.rec.text || "").slice(0, 60))}</b><div class="m">Deleted ${fT(t.at)}${t.children && t.children.length ? " · with " + t.children.length + " linked item(s)" : ""}</div><button class="ic" data-rs="${t.tid}">Restore</button><button class="ic" data-pg="${t.tid}">Delete forever</button></div>`,
+      ).join("") + '<button class="out" id="bine">Empty bin</button>'
+    : '<p class="m">Nothing here. Deleted items are kept for 30 days.</p>';
+}
+/* API key: encrypted with a passphrase (WebCrypto PBKDF2 + AES-GCM), plus a local monthly token cap */
+const CAPT = { in: 1e6, out: 1e5 };
+const kd = async (p, s) =>
+  crypto.subtle.deriveKey(
+    { name: "PBKDF2", salt: s, iterations: 250000, hash: "SHA-256" },
+    await crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(p),
+      "PBKDF2",
+      false,
+      ["deriveKey"],
+    ),
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"],
+  );
+const enc = async (t, p) => {
+  const s = crypto.getRandomValues(new Uint8Array(16)),
+    i = crypto.getRandomValues(new Uint8Array(12));
+  return {
+    s,
+    i,
+    c: new Uint8Array(
+      await crypto.subtle.encrypt(
+        { name: "AES-GCM", iv: i },
+        await kd(p, s),
+        new TextEncoder().encode(t),
+      ),
+    ),
+  };
+};
+const dec = async (o, p) =>
+  new TextDecoder().decode(
+    await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: o.i },
+      await kd(p, o.s),
+      o.c,
+    ),
+  );
+/* photo point: live camera with the last photo as a ghost overlay */
+let CS = null;
+async function openCam() {
+  const isS = page === "site",
+    tg = isS
+      ? D.sites.find((x) => x.id === cur)
+      : D.plants.find((x) => x.id === pid);
+  if (!tg) return;
+  const L = D.logs
+      .filter(
+        (l) =>
+          (isS ? l.site === tg.id : l.plant === tg.id) &&
+          (l.media || []).some((m) => m.t === "i"),
+      )
+      .sort((a, b) => b.ts.localeCompare(a.ts))[0],
+    m = L && L.media.find((x) => x.t === "i");
+  try {
+    CS = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: "environment", width: { ideal: 1600 } },
+      audio: false,
+    });
+  } catch (e) {
+    dlog("camera", e);
+    return toast("Camera not available – use Add photos instead");
+  }
+  $("#cv").srcObject = CS;
+  $("#cam").hidden = false;
+  $("#cg").src = m ? await urlOf("b_" + m.id) : "";
+  $("#cg").hidden = !m;
+  const c = pos || last;
+  $("#ci").textContent = m
+    ? "Last photo " +
+      fD(L.ts.slice(0, 10)) +
+      (c && L.lat != null
+        ? " · taken " + Math.round(dist(c, L)) + " m from here"
+        : "")
+    : "No earlier photo to overlay yet";
+}
+function closeCam() {
+  if (CS) CS.getTracks().forEach((t) => t.stop());
+  CS = null;
+  $("#cam").hidden = true;
+  $("#cv").srcObject = null;
+}
+async function snap() {
+  const v = $("#cv");
+  if (!v.videoWidth) return;
+  const k = Math.min(1, 1600 / Math.max(v.videoWidth, v.videoHeight)),
+    c = document.createElement("canvas");
+  c.width = Math.round(v.videoWidth * k);
+  c.height = Math.round(v.videoHeight * k);
+  c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+  const b = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.85));
+  pend.o.push({ b, v: false, u: URL.createObjectURL(b) });
+  closeCam();
+  render();
+  toast("Photo added to the observation");
+}
+/* map without tiles: positions only, so no map server is contacted */
+let MAP = null;
+function initMap() {
+  if (MAP) {
+    MAP.remove();
+    MAP = null;
+  }
+  const el = $("#map");
+  if (!el || !window.L) return;
+  const m = (MAP = L.map(el, {
+      attributionControl: false,
+      minZoom: 2,
+      maxZoom: 22,
+    })),
+    pts = [],
+    pop = (mk, h) => mk.bindPopup(h).addTo(m);
+  L.control.scale({ imperial: false }).addTo(m);
+  D.sites.forEach((s) => {
+    pts.push([s.lat, s.lon]);
+    pop(
+      L.circleMarker([s.lat, s.lon], {
+        radius: 9,
+        color: "#fff",
+        weight: 2,
+        fillColor: "#0d1712",
+        fillOpacity: 1,
+      }),
+      `<b>${esc(s.name)}</b><br><button class="ic" data-site="${s.id}">Open site</button>`,
+    );
+  });
+  D.plants.forEach((p) => {
+    pts.push([p.lat, p.lon]);
+    pop(
+      L.circleMarker([p.lat, p.lon], {
+        radius: 6,
+        color: "#fff",
+        weight: 1.5,
+        fillColor: "#1c7a5b",
+        fillOpacity: 1,
+      }),
+      `<i>${esc(p.sci)}</i><br>${esc(p.com)}<br><button class="ic" data-pl="${p.id}">Open plant</button>`,
+    );
+  });
+  const c = pos || last;
+  if (c) {
+    L.circleMarker([c.lat, c.lon], {
+      radius: 6,
+      color: "#fff",
+      weight: 2,
+      fillColor: "#2f80ed",
+      fillOpacity: 1,
+    }).addTo(m);
+    if (pos && pos.acc)
+      L.circle([c.lat, c.lon], {
+        radius: pos.acc,
+        weight: 1,
+        color: "#2f80ed",
+        fillOpacity: 0.1,
+      }).addTo(m);
+    pts.push([c.lat, c.lon]);
+  }
+  pts.length
+    ? m.fitBounds(pts, { padding: [30, 30], maxZoom: 20 })
+    : m.setView([0, 0], 2);
+  m.on("popupopen", (e) =>
+    e.popup
+      .getElement()
+      .querySelectorAll("[data-site],[data-pl]")
+      .forEach(
+        (x) =>
+          (x.onclick = () => {
+            const d = x.dataset;
+            if (d.site) {
+              cur = d.site;
+              go("site");
+            } else {
+              pid = d.pl;
+              go("plant");
+            }
+          }),
+      ),
+  );
+}
 /* events */
 const FM = {
   sn: [S1, "name"],
@@ -1628,6 +2095,7 @@ document.addEventListener("input", (e) => {
   if (m) m[0][m[1]] = t.value;
   if (t.id === "nt") suggest();
   else if (t.id === "sq") spInput(t.value);
+  else if (t.id === "co") $("#cg").style.opacity = t.value / 100;
   else if (t.id === "sq2") {
     F.sq = t.value;
     $("#sg").innerHTML = sgrid();
@@ -1778,17 +2246,59 @@ document.addEventListener("click", async (e) => {
     AI.log = [];
     render();
   } else if (i === "aks") {
-    const k = $("#ak").value.trim();
-    if (k) {
-      AI.key = k;
-      await IDB.set("fl_key", k);
+    const k = $("#ak").value.trim(),
+      p = $("#ap").value;
+    if (!k) return;
+    if (p.length < 8)
+      return toast("Choose a passphrase of at least 8 characters");
+    AI.enc = await enc(k, p);
+    await IDB.set("fl_key", AI.enc);
+    AI.key = k;
+    AI.legacy = false;
+    render();
+  } else if (i === "akl") {
+    try {
+      AI.key = await dec(AI.enc, $("#ap").value);
       render();
+    } catch (e) {
+      toast("Wrong passphrase");
     }
+  } else if (i === "akp") {
+    const p = $("#ap").value;
+    if (p.length < 8)
+      return toast("Choose a passphrase of at least 8 characters");
+    AI.enc = await enc(AI.key, p);
+    await IDB.set("fl_key", AI.enc);
+    AI.legacy = false;
+    render();
+    toast("Key encrypted");
+  } else if (i === "akq") {
+    AI.key = "";
+    AI.msgs = [];
+    render();
   } else if (i === "akc") {
     AI.key = "";
+    AI.enc = null;
+    AI.legacy = false;
     AI.msgs = [];
     await IDB.del("fl_key");
     render();
+  } else if (i === "pp") openCam();
+  else if (i === "cs") snap();
+  else if (i === "cx") closeCam();
+  else if (i === "dgt") testApis();
+  else if (i === "lgc") {
+    await idbKeyval.clear();
+    diagPaint();
+  } else if (d.rs) {
+    await restore(+d.rs);
+    binPaint();
+  } else if (d.pg) {
+    await purge((t) => t.tid === +d.pg);
+    binPaint();
+  } else if (i === "bine") {
+    await purge(() => true);
+    binPaint();
   }
 });
 $("#nav").innerHTML = NAV.map(

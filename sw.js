@@ -1,4 +1,4 @@
-const V='fl-v8',A=['./', 'index.html', 'manifest.webmanifest', 'species.js', 'suncalc.js', 'astronomy.js', 'jszip.min.js', 'idb-keyval.js', 'marked.min.js', 'purify.min.js', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
+const V='fl-v9',A=['./', 'index.html', 'manifest.webmanifest', 'species.js', 'suncalc.js', 'astronomy.js', 'jszip.min.js', 'idb-keyval.js', 'dexie.min.js', 'leaflet.js', 'leaflet.css', 'marked.min.js', 'purify.min.js', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(V).then(c=>c.addAll(A.map(u=>new Request(u,{cache:'reload'})))).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==V).map(x=>caches.delete(x)))).then(()=>self.clients.claim())));
 self.addEventListener('fetch',e=>{
