@@ -496,3 +496,17 @@ button {
   margin: 0;
   width: auto;
 }
+.acts {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 6px 0 10px;
+}
+.pic {
+  margin: 6px 0;
+}
+.out.on {
+  background: var(--g);
+  color: #fff;
+  border-color: var(--g);
+}

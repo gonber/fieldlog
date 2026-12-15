@@ -97,7 +97,14 @@ const nW = (s) => {
     return s;
   };
 const fD = (s) => dd(s).toLocaleDateString("en-GB"),
-  fT = (t) => new Date(t).toLocaleString("en-GB");
+  fT = (t) =>
+    new Date(t).toLocaleString("en-GB", {
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
 /* storage: Dexie (IndexedDB), one row per record. Photos and videos are blobs. Deleted items go to a bin first. */
 const db = new Dexie("fieldlog");
 db.version(1).stores({
@@ -218,6 +225,7 @@ async function load() {
       AI.legacy = true;
     } else AI.enc = ek || null;
     AI.use = (await IDB.get("fl_use")) || { m: "", in: 0, out: 0 };
+    MAPL = (await IDB.get("fl_maplayer")) || "terrain";
     Object.assign(DG, (await IDB.get("fl_diag")) || {});
     ready = true;
     setSt("");
@@ -550,30 +558,119 @@ const sentIdx = () => {
   );
   return Object.values(m);
 };
-function suggest() {
-  const box = $("#sug");
-  if (!box) return;
-  const v = N.text,
+let SS = { tail: "", id: "nt" };
+const nmatch = (q, n) => {
+  const x = nrm(n);
+  return x.startsWith(q)
+    ? 2
+    : !q.includes(" ") && x.split(/[\s\/(),-]+/).some((w) => w.startsWith(q))
+      ? 1
+      : 0;
+};
+function spSug(v) {
+  const m = v.match(/([\p{L}][\p{L}'’-]*)(\s+[\p{L}][\p{L}'’-]*)?$/u);
+  if (!m) return [];
+  for (const tl of m[2] ? [m[1] + m[2], m[2].trim()] : [m[1]]) {
+    if (tl.length < 3) continue;
+    const q = nrm(tl),
+      r = [];
+    for (const [sci, com] of D.species)
+      for (const n of [
+        sci,
+        ...String(com || "")
+          .split(/\s*\/\s*|,\s*/)
+          .filter(Boolean),
+      ]) {
+        const p = nmatch(q, n);
+        if (p) {
+          r.push({ n, sci, com, p });
+          break;
+        }
+      }
+    if (r.length) {
+      SS.tail = tl;
+      return r.sort((a, b) => b.p - a.p || a.n.length - b.n.length).slice(0, 4);
+    }
+  }
+  return [];
+}
+function suggest(id = "nt") {
+  const box = $(id === "nt" ? "#sug" : "#sugo"),
+    ta = $("#" + id);
+  if (!box || !ta) return;
+  SS.id = id;
+  const v = ta.value,
     frag = v.slice(cutAt(v)).trimStart(),
     q = frag.toLowerCase();
-  if (frag.length < 3) {
-    box.innerHTML = "";
-    return;
+  let h = "";
+  if (id === "nt" && frag.length >= 3) {
+    const r = [];
+    for (const x of SI || (SI = sentIdx())) {
+      const p = x.l === q ? 0 : x.l.startsWith(q) ? 2 : x.l.includes(q) ? 1 : 0;
+      if (p) r.push({ x, p });
+    }
+    r.sort((a, b) => b.p - a.p || b.x.n - a.x.n);
+    h += r
+      .slice(0, 5)
+      .map(
+        ({ x }) =>
+          `<button class="sg" data-sg="${esc(x.s)}">${esc(x.s)}</button>`,
+      )
+      .join("");
   }
-  const r = [];
-  for (const x of SI || (SI = sentIdx())) {
-    const p = x.l === q ? 0 : x.l.startsWith(q) ? 2 : x.l.includes(q) ? 1 : 0;
-    if (p) r.push({ x, p });
-  }
-  r.sort((a, b) => b.p - a.p || b.x.n - a.x.n);
-  box.innerHTML = r
-    .slice(0, 5)
+  h += spSug(v)
     .map(
-      ({ x }) =>
-        `<button class="sg" data-sg="${esc(x.s)}">${esc(x.s)}</button>`,
+      (x) =>
+        `<button class="sg" data-ss="${esc(x.n)}">${esc(x.n)} <span class="m">${esc(x.n === x.sci ? x.com : x.sci)}</span></button>`,
     )
     .join("");
+  box.innerHTML = h;
 }
+async function addSpecies(sci, com, old) {
+  sci = (sci || "").trim().replace(/\s+/g, " ");
+  com = (com || "").trim();
+  if (!sci || !com) {
+    toast("Both a scientific and a common name are needed");
+    return null;
+  }
+  const k = nrm(sci),
+    dup = D.species.find((x) => nrm(x[0]) === k && x[0] !== old);
+  if (dup) {
+    toast("Already in the list: " + dup[0]);
+    return null;
+  }
+  D.extra = D.extra.filter((x) => x[0] !== old && nrm(x[0]) !== k);
+  const s = [sci, com];
+  D.extra.push(s);
+  D.species = mergeSp();
+  await saveSp();
+  toast("Species saved");
+  return s;
+}
+const spForm = (q) =>
+  `<div class="note"><b>New species</b><input id="nsa" placeholder="Scientific name" value="${esc(q)}"><input id="nsb" placeholder="Common name"><button class="out" id="nss">Add species</button></div>`;
+function spmPaint() {
+  const e = $("#spm");
+  if (!e) return;
+  const ed = SPE && D.extra.find((x) => x[0] === SPE);
+  e.innerHTML = `<p class="m">${D.species.length} species: ${D.species.length - D.extra.length} bundled, ${D.extra.length} added by you. Both names are required, and they feed plant search and note suggestions.</p>
+<input id="spa1" placeholder="Scientific name" value="${esc(ed ? ed[0] : "")}"><input id="spa2" placeholder="Common name" value="${esc(ed ? ed[1] : "")}"><button class="out" id="spa">${ed ? "Save changes" : "Add species"}</button>
+${D.extra.map((x) => `<div class="note"><i>${esc(x[0])}</i> ${x[1] ? esc(x[1]) : '<span class="bad">needs a common name</span>'}<div class="acts"><button class="ic" data-spe="${esc(x[0])}">Edit</button><button class="ic" data-spr="${esc(x[0])}">Remove</button></div></div>`).join("")}${D.extra.length ? '<button class="out" id="spx">Export my species (CSV)</button>' : ""}`;
+}
+const exportSp = () => {
+  const q = (v) => (/[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v);
+  saveBlob(
+    "my-species.csv",
+    new Blob(
+      [
+        "Species,Common name\r\n" +
+          D.extra.map((x) => q(x[0]) + "," + q(x[1])).join("\r\n") +
+          "\r\n",
+      ],
+      { type: "text/csv" },
+    ),
+  );
+};
 /* species search */
 function spInput(v) {
   P.q = v;
@@ -628,11 +725,11 @@ const vPlant = () => {
     L.slice(0, PG.l)
       .map(
         (l) =>
-          `<div class="note"><div class="m">${fT(l.ts)}</div><div class="n">${esc(l.text)}</div>${(l.media || []).map((m) => (m.t === "v" ? mediaH([m]) : `<span class="pv"><img class="th" data-b="${esc(m.id)}" alt=""></span><button class="ic" data-dp="${p.id}:${m.id}">Use as photo</button>`)).join("")}</div>`,
+          `<div class="note"><div class="m">${fT(l.ts)}</div><div class="n">${esc(l.text)}</div>${(l.media || []).map((m) => (m.t === "v" ? mediaH([m]) : `<div class="pic"><span class="pv"><img class="th" data-b="${esc(m.id)}" alt=""></span><div class="acts"><button class="ic" data-dp="${p.id}:${m.id}">Use as photo</button></div></div>`)).join("")}</div>`,
       )
       .join("") || '<p class="m">No observations yet.</p>'
   }${L.length > PG.l ? `<button class="out" data-more="l">Show more (${L.length - PG.l} more)</button>` : ""}
-<h2>Add observation</h2><textarea id="oq" rows="3" placeholder="What changed?">${esc(O.text)}</textarea>${picker("o")}<button class="out" id="pp">Photo point: overlay the last photo</button><button class="pri" id="ob">Add observation</button>
+<h2>Add observation</h2><textarea id="oq" rows="3" placeholder="What changed?">${esc(O.text)}</textarea><div id="sugo"></div>${picker("o")}<button class="out" id="pp">Photo point: overlay the last photo</button><button class="pri" id="ob">Add observation</button>
 <button class="del" data-del="plants:${p.id}">Delete plant</button></div>`;
 };
 const siteDist = () => {
@@ -648,11 +745,20 @@ const sOpts = (sel) =>
         `<option value="${s.id}"${sel === s.id ? " selected" : ""}>${esc(s.name)}</option>`,
     )
     .join("");
+const actLine = (a) => {
+  const h = (a.history || []).slice(-1)[0];
+  return `<div class="m">↳ <b>${esc(a.title)}</b> · ${a.type === "by" ? "Finish by" : "Start on"} ${fD(a.target)} · ${a.hours} h · ${a.status}${h && h.comment ? " – “" + esc(h.comment) + "”" : ""}</div>`;
+};
 const noteCard = (n) => {
   const s = D.sites.find((x) => x.id === n.site);
   return editN === n.id
-    ? `<div class="note"><textarea id="en" rows="4">${esc(n.text)}</textarea><button class="out" data-ns="${n.id}">Save</button> <button class="out" data-ne="">Cancel</button></div>`
-    : `<div class="note"><div class="hd2"><b class="m">${fT(n.ts)}${s ? " · " + esc(s.name) : ""}</b><span><button class="ic" data-ne="${n.id}">Edit</button><button class="ic" data-del="notes:${n.id}">Delete</button></span></div><div class="n">${esc(n.text)}</div>${mediaH(n.media)}</div>`;
+    ? `<div class="note"><textarea id="en" rows="4">${esc(n.text)}</textarea><div class="acts"><button class="out" data-ns="${n.id}">Save</button><button class="out" data-ne="">Cancel</button></div></div>`
+    : `<div class="note"><div class="m"><b>${fT(n.ts)}${s ? " · " + esc(s.name) : ""}</b></div><div class="n">${esc(n.text)}</div>${mediaH(n.media)}${D.actions
+        .filter((a) => a.note === n.id)
+        .map(actLine)
+        .join(
+          "",
+        )}<div class="acts"><button class="ic" data-ne="${n.id}">Edit</button><button class="ic" data-del="notes:${n.id}">Delete</button></div></div>`;
 };
 const vNote = () => {
   const R = D.notes.slice().sort((a, b) => b.ts.localeCompare(a.ts));
@@ -709,11 +815,11 @@ const vSite = () => {
     L.slice(0, PG.l)
       .map(
         (l) =>
-          `<div class="note"><div class="m">${fT(l.ts)}</div><div class="n">${esc(l.text)}</div>${(l.media || []).map((m) => (m.t === "v" ? mediaH([m]) : `<span class="pv"><img class="th" data-b="${esc(m.id)}" alt=""></span><button class="ic" data-dp="${s.id}:${m.id}">Use as photo</button>`)).join("")}</div>`,
+          `<div class="note"><div class="m">${fT(l.ts)}</div><div class="n">${esc(l.text)}</div>${(l.media || []).map((m) => (m.t === "v" ? mediaH([m]) : `<div class="pic"><span class="pv"><img class="th" data-b="${esc(m.id)}" alt=""></span><div class="acts"><button class="ic" data-dp="${s.id}:${m.id}">Use as photo</button></div></div>`)).join("")}</div>`,
       )
       .join("") || '<p class="m">No observations yet.</p>'
   }${L.length > PG.l ? `<button class="out" data-more="l">Show more (${L.length - PG.l} more)</button>` : ""}
-<h2>Add observation</h2><textarea id="oq" rows="3" placeholder="What changed?">${esc(O.text)}</textarea>${picker("o")}<button class="out" id="pp">Photo point: overlay the last photo</button><button class="pri" id="ob">Add observation</button></div>
+<h2>Add observation</h2><textarea id="oq" rows="3" placeholder="What changed?">${esc(O.text)}</textarea><div id="sugo"></div>${picker("o")}<button class="out" id="pp">Photo point: overlay the last photo</button><button class="pri" id="ob">Add observation</button></div>
 <div class="card narrow"><h2>Notes (${NS.length})</h2>${NS.slice(0, PG.n).map(noteCard).join("") || '<p class="m">No notes yet.</p>'}${NS.length > PG.n ? `<button class="out" data-more="n">Show more (${NS.length - PG.n} more)</button>` : ""}</div>
 ${A.length ? `<div class="card narrow"><h2>Pending tasks (${A.length})</h2>${A.map((a) => `<div class="note"><b>${esc(a.title)}</b><div class="m">${a.type === "by" ? "Finish by" : "Start on"} ${fD(a.target)} · ${a.hours} h · starts ${fD(a.start)}</div></div>`).join("")}</div>` : ""}
 ${PL.length ? `<div class="card narrow"><h2>Plants (${PL.length})</h2>${PL.map((p) => `<div class="note" data-pl="${p.id}" style="cursor:pointer"><i>${esc(p.sci)}</i> <span class="m">${esc(p.com)}</span></div>`).join("")}</div>` : ""}
@@ -724,7 +830,7 @@ const vData = () =>
     .map(([k, c]) => `<option value="${k}">${k} · ${c} media</option>`)
     .join(
       "",
-    )}<option value="data">Everything, no media</option></select><button class="out" id="ez">Export ZIP</button><h2>Restore</h2><p class="m">Choose a ZIP exported from FieldLog. Records already here are kept and missing ones are added.</p><input id="zip" type="file" accept=".zip,application/zip"></div><div class="card narrow"><h2>Recently deleted</h2><div id="bin"></div></div><div class="card narrow"><h2>Diagnostics</h2><div id="dg"></div></div>`;
+    )}<option value="data">Everything, no media</option></select><button class="out" id="ez">Export ZIP</button><h2>Restore</h2><p class="m">Choose a ZIP exported from FieldLog. Records already here are kept and missing ones are added.</p><input id="zip" type="file" accept=".zip,application/zip"></div><div class="card narrow"><h2>Recently deleted</h2><div id="bin"></div></div><div class="card narrow"><h2>Species</h2><div id="spm"></div></div><div class="card narrow"><h2>Diagnostics</h2><div id="dg"></div></div>`;
 async function saveSite() {
   if (!can() || !pos) return;
   const nm = S1.name.trim();
@@ -812,6 +918,7 @@ async function remove(v) {
     await trash("notes", n, ch);
     for (const c of ch) await del("actions", c.rec.id);
     await del("notes", id);
+    if (page === "nview") page = back;
   } else if (k === "plants") {
     const p = D.plants.find((x) => x.id === id),
       ch = D.logs
@@ -1032,7 +1139,36 @@ async function ask() {
   paint();
 }
 const vMap = () =>
-  `<div class="hd"><div><h1>Map</h1><div class="m">Sites (dark), plants (green) and you (blue), drawn from saved positions</div></div></div><div id="map" style="height:70vh;border-radius:16px;border:1px solid var(--line);background:var(--soft)"></div>`;
+  `<div class="hd"><div><h1>Map</h1><div class="m">Sites (dark), plants (green) and you (blue)</div></div></div><div class="r" style="margin-bottom:8px">${[
+    ["terrain", "Terrain"],
+    ["sat", "Satellite"],
+    ["none", "Plain"],
+  ]
+    .map(
+      ([k, l]) =>
+        `<button class="out${MAPL === k ? " on" : ""}" data-ml="${k}">${l}</button>`,
+    )
+    .join(
+      "",
+    )}</div><div id="map" style="height:66vh;border-radius:16px;border:1px solid var(--line);background:var(--soft)"></div>`;
+let ACT = null,
+  nid = "",
+  back = "note",
+  SPE = "";
+const dshort = (d) =>
+  dd(d).toLocaleDateString("en-GB", {
+    weekday: "short",
+    day: "2-digit",
+    month: "2-digit",
+  });
+const actCard = (a) =>
+  `<div class="note"><b>${esc(a.title)}</b><div class="m">${a.type === "by" ? "Finish by" : "Start on"} ${fD(a.target)} · ${a.hours} h · ${a.status}</div>${(a.history || []).map((h) => `<div class="m">${fT(h.at)} · ${{ done: "Completed", post: "Postponed", arch: "Archived" }[h.kind] || h.kind}${h.to ? " to " + fD(h.to) : ""}${h.comment ? ": “" + esc(h.comment) + "”" : ""}</div>`).join("")}</div>`;
+const vNV = () => {
+  const n = D.notes.find((x) => x.id === nid);
+  if (!n) return '<p class="m">Note not found.</p>';
+  const A = D.actions.filter((a) => a.note === n.id);
+  return `<div class="card narrow"><button class="lnk" data-go="${back}">← Back</button><h2>Note</h2>${noteCard(n)}</div><div class="card narrow"><h2>Follow-up actions (${A.length})</h2>${A.map(actCard).join("") || '<p class="m">None.</p>'}</div>`;
+};
 const vSched = () => {
   const A = D.actions
       .filter((a) => a.status === "pending")
@@ -1041,22 +1177,26 @@ const vSched = () => {
   A.forEach((a) =>
     a.alloc.forEach((x) => (load[x.d] = (load[x.d] || 0) + x.h)),
   );
-  return `<div class="hd"><div><h1>Task scheduler</h1><div class="m">Edit duration, postpone, or archive actions</div></div><button class="out" id="ab">Auto-balance</button></div>
+  return `<div class="hd"><div><h1>Task scheduler</h1><div class="m">Plans follow-up work at 5 h per workday, Monday to Friday</div></div><button class="out" id="ab">Auto-balance</button></div>
 ${
   A.length
     ? A.map((a) => {
         const e = a.alloc[a.alloc.length - 1],
           late = a.type === "by" && e.d > a.target,
-          s = D.sites.find((x) => x.id === a.site);
-        return `<div class="card"><b>${esc(a.title)}</b><div class="m">${esc(s ? s.name : "")} · ${a.type === "by" ? "Finish by" : "Start on"} ${fD(a.target)} · starts ${fD(a.start)}</div>${late ? '<div class="m bad">Can’t finish by the due date within 5 h workdays</div>' : ""}
-<label class="m">Hours<input type="number" min="0.5" step="0.5" value="${a.hours}" data-dur="${a.id}"></label>
-<div class="r"><button class="out" data-ac="done:${a.id}">Complete</button><button class="out" data-ac="post:${a.id}">Postpone</button><button class="out" data-ac="arch:${a.id}">Archive</button></div></div>`;
+          s = D.sites.find((x) => x.id === a.site),
+          n = D.notes.find((x) => x.id === a.note),
+          ac = ACT && ACT.id === a.id;
+        return `<div class="card"><b>${esc(a.title)}</b><div class="m">${esc(s ? s.name : "No site")} · ${a.type === "by" ? "Finish by" : "Start on"} ${fD(a.target)}</div>
+${n ? `<div class="m">From note ${fT(n.ts)}: <button class="lnk" data-nt="${n.id}" style="padding:0">“${esc(n.text.slice(0, 60))}${n.text.length > 60 ? "…" : ""}”</button></div>` : ""}
+<div class="m">Planned: ${a.alloc.map((x) => x.h + " h on " + dshort(x.d)).join(" · ")}</div>${late ? '<div class="m bad">Can’t finish by the due date within 5 h workdays</div>' : ""}
+<label class="m">Estimated work in hours. Changing it re-plans the days needed.<input type="number" min="0.5" step="0.5" value="${a.hours}" data-dur="${a.id}"></label>
+${ac ? `<div class="note"><b>${{ done: "Complete", post: "Postpone", arch: "Archive" }[ACT.kind]}</b>${ACT.kind === "post" ? `<label class="m">New due date<input id="acd" type="date" value="${nW(add(a.target, 1))}"></label>` : ""}<textarea id="ac" rows="2" placeholder="Comment (optional)"></textarea><div class="acts"><button class="pri sm" id="acy">Confirm</button><button class="out" id="acn">Cancel</button></div></div>` : `<div class="r"><button class="out" data-ac="done:${a.id}">Complete</button><button class="out" data-ac="post:${a.id}">Postpone</button><button class="out" data-ac="arch:${a.id}">Archive</button></div>`}</div>`;
       }).join("") +
       `<div class="card"><h2>Workload by date</h2>${Object.keys(load)
         .sort()
         .map(
           (d) =>
-            `<div class="wl"><span>${dd(d).toLocaleDateString("en-GB", { weekday: "short", day: "2-digit", month: "2-digit" })}</span><i style="width:${Math.min(100, (load[d] / CAP) * 100)}%" class="${load[d] > CAP ? "over" : ""}"></i><span>${load[d]} h</span></div>`,
+            `<div class="wl"><span>${dshort(d)}</span><i style="width:${Math.min(100, (load[d] / CAP) * 100)}%" class="${load[d] > CAP ? "over" : ""}"></i><span>${load[d]} h</span></div>`,
         )
         .join("")}</div>`
     : '<p class="m c">No pending follow-ups.</p>'
@@ -1071,6 +1211,7 @@ const PAGES = {
   snew: vSNew,
   site: vSite,
   map: vMap,
+  nview: vNV,
   sched: vSched,
   analysis: vAnalysis,
   data: vData,
@@ -1086,6 +1227,7 @@ const NAV = [
 ];
 function go(p) {
   page = p;
+  ACT = null;
   PG.n = PG.l = 20;
   PG.s = 60;
   render();
@@ -1094,8 +1236,13 @@ function go(p) {
 function render() {
   $("#v").innerHTML = PAGES[page]();
   const on =
-    { pnew: "plants", plant: "plants", snew: "sites", site: "sites" }[page] ||
-    page;
+    {
+      pnew: "plants",
+      plant: "plants",
+      snew: "sites",
+      site: "sites",
+      nview: back,
+    }[page] || page;
   $$("nav button").forEach((b) =>
     b.classList.toggle("on", b.dataset.go === on),
   );
@@ -1108,6 +1255,7 @@ function render() {
   if (page === "map") initMap();
   if (page === "data") {
     binPaint();
+    spmPaint();
     diagPaint();
   }
 }
@@ -1998,7 +2146,29 @@ async function snap() {
   toast("Photo added to the observation");
 }
 /* map without tiles: positions only, so no map server is contacted */
-let MAP = null;
+let MAP = null,
+  MAPL = "terrain";
+const BASE = {
+  terrain: [
+    "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png",
+    {
+      subdomains: "abc",
+      maxNativeZoom: 17,
+      maxZoom: 22,
+      attribution:
+        "Map data © OpenStreetMap contributors, SRTM · Style © OpenTopoMap (CC-BY-SA)",
+    },
+  ],
+  sat: [
+    "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+    {
+      maxNativeZoom: 18,
+      maxZoom: 22,
+      attribution:
+        "Imagery © Esri, Maxar, Earthstar Geographics and the GIS User Community",
+    },
+  ],
+};
 function initMap() {
   if (MAP) {
     MAP.remove();
@@ -2006,13 +2176,15 @@ function initMap() {
   }
   const el = $("#map");
   if (!el || !window.L) return;
-  const m = (MAP = L.map(el, {
-      attributionControl: false,
-      minZoom: 2,
-      maxZoom: 22,
-    })),
+  const m = (MAP = L.map(el, { minZoom: 2, maxZoom: 22 })),
     pts = [],
     pop = (mk, h) => mk.bindPopup(h).addTo(m);
+  m.attributionControl.setPrefix(false);
+  const bl = BASE[MAPL];
+  if (bl)
+    L.tileLayer(bl[0], bl[1])
+      .once("tileerror", () => dlog("map tiles", "a tile failed to load"))
+      .addTo(m);
   L.control.scale({ imperial: false }).addTo(m);
   D.sites.forEach((s) => {
     pts.push([s.lat, s.lon]);
@@ -2059,7 +2231,7 @@ function initMap() {
     pts.push([c.lat, c.lon]);
   }
   pts.length
-    ? m.fitBounds(pts, { padding: [30, 30], maxZoom: 20 })
+    ? m.fitBounds(pts, { padding: [30, 30], maxZoom: 18 })
     : m.setView([0, 0], 2);
   m.on("popupopen", (e) =>
     e.popup
@@ -2096,6 +2268,7 @@ document.addEventListener("input", (e) => {
   if (t.id === "nt") suggest();
   else if (t.id === "sq") spInput(t.value);
   else if (t.id === "co") $("#cg").style.opacity = t.value / 100;
+  else if (t.id === "oq") suggest("oq");
   else if (t.id === "sq2") {
     F.sq = t.value;
     $("#sg").innerHTML = sgrid();
@@ -2177,24 +2350,48 @@ document.addEventListener("click", async (e) => {
       P.q = "";
       $("#sq").value = "";
       r.innerHTML = "";
-    } else {
-      let s = d.sp === "+" ? null : D.species.find((x) => x[0] === d.sp);
-      if (!s) {
-        const n = P.q.trim();
-        s = D.species.find((x) => nrm(x[0]) === nrm(n));
-        if (!s) {
-          s = [n, ""];
-          D.species.push(s);
-          D.extra.push(s);
-          D.species.sort((x, y) => x[0].localeCompare(y[0]));
-          await saveSp();
-        }
+    } else if (d.sp === "+") r.innerHTML = spForm(P.q.trim());
+    else {
+      const s = D.species.find((x) => x[0] === d.sp);
+      if (s) {
+        P.sp = s;
+        P.q = s[0];
+        $("#sq").value = s[0];
+        r.innerHTML = chip(s);
       }
+    }
+  } else if (i === "nss") {
+    const s = await addSpecies($("#nsa").value, $("#nsb").value);
+    if (s) {
       P.sp = s;
       P.q = s[0];
       $("#sq").value = s[0];
-      r.innerHTML = chip(s);
+      $("#sr").innerHTML = chip(s);
     }
+  } else if (i === "spa") {
+    const s = await addSpecies($("#spa1").value, $("#spa2").value, SPE);
+    if (s) {
+      SPE = "";
+      spmPaint();
+    }
+  } else if (d.spe) {
+    SPE = d.spe;
+    spmPaint();
+  } else if (d.spr) {
+    D.extra = D.extra.filter((x) => x[0] !== d.spr);
+    D.species = mergeSp();
+    await saveSp();
+    spmPaint();
+  } else if (i === "spx") exportSp();
+  else if (d.ss) {
+    const t = $("#" + SS.id),
+      v = t.value,
+      tl = SS.tail;
+    t.value = (tl && v.endsWith(tl) ? v.slice(0, -tl.length) : v) + d.ss + " ";
+    if (SS.id === "nt") N.text = t.value;
+    else O.text = t.value;
+    suggest(SS.id);
+    t.focus();
   } else if (d.rm) {
     const [f, k] = d.rm.split(":");
     pend[f].splice(+k, 1);
@@ -2220,18 +2417,38 @@ document.addEventListener("click", async (e) => {
     editN = d.ne;
     render();
   } else if (d.ac) {
-    const [k, id] = d.ac.split(":"),
-      a = D.actions.find((x) => x.id === id);
+    const [k, id] = d.ac.split(":");
+    ACT = { id, kind: k };
+    render();
+  } else if (i === "acn") {
+    ACT = null;
+    render();
+  } else if (i === "acy") {
+    const a = D.actions.find((x) => x.id === ACT.id);
     if (!a || !can()) return;
+    const c = ($("#ac").value || "").trim(),
+      k = ACT.kind,
+      e = { at: new Date().toISOString(), kind: k, comment: c };
     if (k === "post") {
-      const b2 = { ...a, target: nW(add(a.target, 1)) };
-      await put("actions", withPlan(b2, plan([b2])));
+      const t = $("#acd").value || nW(add(a.target, 1)),
+        b = {
+          ...a,
+          target: t,
+          history: [...(a.history || []), { ...e, from: a.target, to: t }],
+        };
+      await put("actions", withPlan(b, plan([b])));
     } else
       await put("actions", {
         ...a,
         status: k === "done" ? "done" : "archived",
+        history: [...(a.history || []), e],
       });
+    ACT = null;
     render();
+  } else if (d.nt) {
+    nid = d.nt;
+    back = page;
+    go("nview");
   } else if (i === "sv") {
     if (page === "note") saveNote();
     else if (page === "snew") saveSite();
@@ -2290,6 +2507,10 @@ document.addEventListener("click", async (e) => {
   else if (i === "lgc") {
     await idbKeyval.clear();
     diagPaint();
+  } else if (d.ml) {
+    MAPL = d.ml;
+    IDB.set("fl_maplayer", MAPL);
+    render();
   } else if (d.rs) {
     await restore(+d.rs);
     binPaint();

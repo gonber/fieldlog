@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' https://api.open-meteo.com https://archive-api.open-meteo.com https://rest.isric.org https://api.anthropic.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https://a.tile.opentopomap.org https://b.tile.opentopomap.org https://c.tile.opentopomap.org https://server.arcgisonline.com; media-src 'self' blob:; connect-src 'self' https://api.open-meteo.com https://archive-api.open-meteo.com https://rest.isric.org https://api.anthropic.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <link rel="stylesheet" href="vendor/leaflet.css" />
     <title>FieldLog</title>
@@ -38,7 +38,7 @@
     <p class="m" id="st">Loading…</p>
     <main id="v"></main>
     <p class="m" id="ft" style="text-align: center; margin: 0 0 40px">
-      FieldLog v9 ·
+      FieldLog v10 ·
       <button class="lnk" id="upd" style="padding: 0">Check for updates</button
       ><br />Weather and terrain data by
       <a href="https://open-meteo.com/" style="color: inherit"
