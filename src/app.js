@@ -217,6 +217,7 @@ async function load() {
     for (const k of KS) D[k] = await db[k].toArray();
     D.extra = (await IDB.get("fl_sp")) || [];
     D.species = mergeSp();
+    await syncNames();
     G = (await IDB.get("fl_geo")) || {};
     Object.assign(GL, (await IDB.get("fl_global")) || {});
     const ek = await IDB.get("fl_key");
@@ -644,8 +645,21 @@ async function addSpecies(sci, com, old) {
   D.extra.push(s);
   D.species = mergeSp();
   await saveSp();
+  await syncNames();
   toast("Species saved");
   return s;
+}
+async function syncNames() {
+  const m = new Map(D.species.map((s) => [nrm(s[0]), s[1]]));
+  let n = 0;
+  for (const p of D.plants) {
+    const c = m.get(nrm(p.sci || ""));
+    if (c && c !== p.com) {
+      await put("plants", { ...p, com: c });
+      n++;
+    }
+  }
+  return n;
 }
 const spForm = (q) =>
   `<div class="note"><b>New species</b><input id="nsa" placeholder="Scientific name" value="${esc(q)}"><input id="nsb" placeholder="Common name"><button class="out" id="nss">Add species</button></div>`;
@@ -655,7 +669,7 @@ function spmPaint() {
   const ed = SPE && D.extra.find((x) => x[0] === SPE);
   e.innerHTML = `<p class="m">${D.species.length} species: ${D.species.length - D.extra.length} bundled, ${D.extra.length} added by you. Both names are required, and they feed plant search and note suggestions.</p>
 <input id="spa1" placeholder="Scientific name" value="${esc(ed ? ed[0] : "")}"><input id="spa2" placeholder="Common name" value="${esc(ed ? ed[1] : "")}"><button class="out" id="spa">${ed ? "Save changes" : "Add species"}</button>
-${D.extra.map((x) => `<div class="note"><i>${esc(x[0])}</i> ${x[1] ? esc(x[1]) : '<span class="bad">needs a common name</span>'}<div class="acts"><button class="ic" data-spe="${esc(x[0])}">Edit</button><button class="ic" data-spr="${esc(x[0])}">Remove</button></div></div>`).join("")}${D.extra.length ? '<button class="out" id="spx">Export my species (CSV)</button>' : ""}`;
+${D.extra.map((x) => `<div class="note"><i>${esc(x[0])}</i> ${x[1] ? esc(x[1]) : '<span class="bad">needs a common name</span>'}<div class="acts">${ico("edit", `data-spe="${esc(x[0])}"`, "Edit species")}${ico("del", `data-spr="${esc(x[0])}"`, "Remove species")}</div></div>`).join("")}${D.extra.length ? '<button class="out" id="spx">Export my species (CSV)</button>' : ""}`;
 }
 const exportSp = () => {
   const q = (v) => (/[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v);
@@ -725,7 +739,7 @@ const vPlant = () => {
     L.slice(0, PG.l)
       .map(
         (l) =>
-          `<div class="note"><div class="m">${fT(l.ts)}</div><div class="n">${esc(l.text)}</div>${(l.media || []).map((m) => (m.t === "v" ? mediaH([m]) : `<div class="pic"><span class="pv"><img class="th" data-b="${esc(m.id)}" alt=""></span><div class="acts"><button class="ic" data-dp="${p.id}:${m.id}">Use as photo</button></div></div>`)).join("")}</div>`,
+          `<div class="note"><div class="m">${fT(l.ts)}</div>${editO === l.id ? `<textarea id="eo" rows="3">${esc(l.text)}</textarea><div class="acts"><button class="ib" data-os="${l.id}" title="Save" aria-label="Save">✓</button><button class="ib" data-oc="" title="Cancel" aria-label="Cancel">✕</button></div>` : `<div class="n">${esc(l.text)}</div><div class="acts">${ico("edit", `data-oe="${l.id}"`, "Edit observation")}${ico("del", `data-del="logs:${l.id}"`, "Delete observation")}</div>`}${(l.media || []).map((m) => (m.t === "v" ? mediaH([m]) : `<div class="pic"><span class="pv"><img class="th" data-b="${esc(m.id)}" alt=""></span><div class="acts">${ico("star", `data-dp="${p.id}:${m.id}"`, "Use as display photo")}</div></div>`)).join("")}</div>`,
       )
       .join("") || '<p class="m">No observations yet.</p>'
   }${L.length > PG.l ? `<button class="out" data-more="l">Show more (${L.length - PG.l} more)</button>` : ""}
@@ -749,16 +763,22 @@ const actLine = (a) => {
   const h = (a.history || []).slice(-1)[0];
   return `<div class="m">↳ <b>${esc(a.title)}</b> · ${a.type === "by" ? "Finish by" : "Start on"} ${fD(a.target)} · ${a.hours} h · ${a.status}${h && h.comment ? " – “" + esc(h.comment) + "”" : ""}</div>`;
 };
+const SVG = {
+  edit: '<svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+  del: '<svg viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>',
+  star: '<svg viewBox="0 0 24 24"><polygon points="12 2 15.1 8.3 22 9.3 17 14.1 18.2 21 12 17.8 5.8 21 7 14.1 2 9.3 8.9 8.3"/></svg>',
+};
+const ico = (k, at, t) =>
+  `<button class="ib${k === "del" ? " d" : ""}" ${at} title="${t}" aria-label="${t}">${SVG[k]}</button>`;
+let editO = "";
 const noteCard = (n) => {
   const s = D.sites.find((x) => x.id === n.site);
   return editN === n.id
-    ? `<div class="note"><textarea id="en" rows="4">${esc(n.text)}</textarea><div class="acts"><button class="out" data-ns="${n.id}">Save</button><button class="out" data-ne="">Cancel</button></div></div>`
-    : `<div class="note"><div class="m"><b>${fT(n.ts)}${s ? " · " + esc(s.name) : ""}</b></div><div class="n">${esc(n.text)}</div>${mediaH(n.media)}${D.actions
+    ? `<div class="note"><textarea id="en" rows="4">${esc(n.text)}</textarea><div class="acts"><button class="ib" data-ns="${n.id}" title="Save" aria-label="Save">✓</button><button class="ib" data-ne="" title="Cancel" aria-label="Cancel">✕</button></div></div>`
+    : `<div class="note"><div class="m"><b>${fT(n.ts)}${s ? " · " + esc(s.name) : ""}</b></div><div class="n">${esc(n.text)}</div><div class="acts">${ico("edit", `data-ne="${n.id}"`, "Edit note")}${ico("del", `data-del="notes:${n.id}"`, "Delete note")}</div>${mediaH(n.media)}${D.actions
         .filter((a) => a.note === n.id)
         .map(actLine)
-        .join(
-          "",
-        )}<div class="acts"><button class="ic" data-ne="${n.id}">Edit</button><button class="ic" data-del="notes:${n.id}">Delete</button></div></div>`;
+        .join("")}</div>`;
 };
 const vNote = () => {
   const R = D.notes.slice().sort((a, b) => b.ts.localeCompare(a.ts));
@@ -815,7 +835,7 @@ const vSite = () => {
     L.slice(0, PG.l)
       .map(
         (l) =>
-          `<div class="note"><div class="m">${fT(l.ts)}</div><div class="n">${esc(l.text)}</div>${(l.media || []).map((m) => (m.t === "v" ? mediaH([m]) : `<div class="pic"><span class="pv"><img class="th" data-b="${esc(m.id)}" alt=""></span><div class="acts"><button class="ic" data-dp="${s.id}:${m.id}">Use as photo</button></div></div>`)).join("")}</div>`,
+          `<div class="note"><div class="m">${fT(l.ts)}</div>${editO === l.id ? `<textarea id="eo" rows="3">${esc(l.text)}</textarea><div class="acts"><button class="ib" data-os="${l.id}" title="Save" aria-label="Save">✓</button><button class="ib" data-oc="" title="Cancel" aria-label="Cancel">✕</button></div>` : `<div class="n">${esc(l.text)}</div><div class="acts">${ico("edit", `data-oe="${l.id}"`, "Edit observation")}${ico("del", `data-del="logs:${l.id}"`, "Delete observation")}</div>`}${(l.media || []).map((m) => (m.t === "v" ? mediaH([m]) : `<div class="pic"><span class="pv"><img class="th" data-b="${esc(m.id)}" alt=""></span><div class="acts">${ico("star", `data-dp="${s.id}:${m.id}"`, "Use as display photo")}</div></div>`)).join("")}</div>`,
       )
       .join("") || '<p class="m">No observations yet.</p>'
   }${L.length > PG.l ? `<button class="out" data-more="l">Show more (${L.length - PG.l} more)</button>` : ""}
@@ -907,6 +927,20 @@ async function addObs() {
   render();
   enrich();
 }
+async function fixPhoto(k, id, l) {
+  const o = D[k].find((x) => x.id === id);
+  if (!o || !o.photo || !(l.media || []).some((m) => m.id === o.photo.id))
+    return;
+  const r = D.logs
+      .filter(
+        (x) =>
+          (k === "plants" ? x.plant : x.site) === id &&
+          (x.media || []).some((m) => m.t === "i"),
+      )
+      .sort((a, b) => b.ts.localeCompare(a.ts))[0],
+    m = r && r.media.find((x) => x.t === "i");
+  await put(k, { ...o, photo: m ? { id: m.id, u: m.u } : null });
+}
 async function remove(v) {
   if (!can()) return;
   const [k, id] = v.split(":");
@@ -928,6 +962,11 @@ async function remove(v) {
     for (const c of ch) await del("logs", c.rec.id);
     await del("plants", id);
     page = "plants";
+  } else if (k === "logs") {
+    const l = D.logs.find((x) => x.id === id);
+    await trash("logs", l);
+    await del("logs", id);
+    await fixPhoto(l.plant ? "plants" : "sites", l.plant || l.site, l);
   } else {
     const s = D.sites.find((x) => x.id === id),
       ch = D.logs
@@ -1228,6 +1267,7 @@ const NAV = [
 function go(p) {
   page = p;
   ACT = null;
+  editO = "";
   PG.n = PG.l = 20;
   PG.s = 60;
   render();
@@ -2044,7 +2084,7 @@ async function binPaint() {
   b.innerHTML = T.length
     ? T.map(
         (t) =>
-          `<div class="note"><b>${t.kind === "sites" ? "Site" : t.kind === "plants" ? "Plant" : "Note"}: ${esc(t.rec.name || t.rec.sci || (t.rec.text || "").slice(0, 60))}</b><div class="m">Deleted ${fT(t.at)}${t.children && t.children.length ? " · with " + t.children.length + " linked item(s)" : ""}</div><button class="ic" data-rs="${t.tid}">Restore</button><button class="ic" data-pg="${t.tid}">Delete forever</button></div>`,
+          `<div class="note"><b>${t.kind === "sites" ? "Site" : t.kind === "plants" ? "Plant" : t.kind === "logs" ? "Observation" : "Note"}: ${esc(t.rec.name || t.rec.sci || (t.rec.text || "").slice(0, 60))}</b><div class="m">Deleted ${fT(t.at)}${t.children && t.children.length ? " · with " + t.children.length + " linked item(s)" : ""}</div><button class="ic" data-rs="${t.tid}">Restore</button><button class="ic" data-pg="${t.tid}">Delete forever</button></div>`,
       ).join("") + '<button class="out" id="bine">Empty bin</button>'
     : '<p class="m">Nothing here. Deleted items are kept for 30 days.</p>';
 }
@@ -2321,13 +2361,22 @@ document.addEventListener("click", async (e) => {
   } else if (d.del) {
     if (armed !== d.del) {
       armed = d.del;
-      b.dataset.t = b.textContent;
-      b.textContent = "Tap again to confirm";
       clearTimeout(dt0);
-      dt0 = setTimeout(() => {
-        armed = "";
-        b.textContent = b.dataset.t;
-      }, 3000);
+      if (b.classList.contains("ib")) {
+        b.classList.add("arm");
+        toast("Tap the bin again to delete");
+        dt0 = setTimeout(() => {
+          armed = "";
+          b.classList.remove("arm");
+        }, 3000);
+      } else {
+        b.dataset.t = b.textContent;
+        b.textContent = "Tap again to confirm";
+        dt0 = setTimeout(() => {
+          armed = "";
+          b.textContent = b.dataset.t;
+        }, 3000);
+      }
     } else {
       armed = "";
       clearTimeout(dt0);
@@ -2449,6 +2498,22 @@ document.addEventListener("click", async (e) => {
     nid = d.nt;
     back = page;
     go("nview");
+  } else if (d.oe) {
+    editO = d.oe;
+    render();
+  } else if (d.oc !== undefined) {
+    editO = "";
+    render();
+  } else if (d.os) {
+    const l = D.logs.find((x) => x.id === d.os);
+    if (l && can()) {
+      await put("logs", {
+        ...l,
+        text: ($("#eo").value || "").trim() || l.text,
+      });
+      editO = "";
+      render();
+    }
   } else if (i === "sv") {
     if (page === "note") saveNote();
     else if (page === "snew") saveSite();
